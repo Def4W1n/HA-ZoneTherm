@@ -21,6 +21,15 @@ function formatTemp(value, hass, decimals = 1) {
   return isCzech(hass) ? cleaned.replace(".", ",") : cleaned;
 }
 
+function escapeHtml(raw) {
+  return String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function navigateToHash(hash) {
   if (!hash) return;
   history.pushState(null, "", hash);

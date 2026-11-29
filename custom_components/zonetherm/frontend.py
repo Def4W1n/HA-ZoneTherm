@@ -74,7 +74,7 @@ import voluptuous as vol
 _LOGGER = logging.getLogger(__name__)
 
 FRONTEND_SCRIPT_URL = "/zonetherm/zonetherm-cards.js"
-FRONTEND_VERSION = "0.34.2"
+FRONTEND_VERSION = "0.34.3"
 LOVELACE_RESOURCE_URL = f"{FRONTEND_SCRIPT_URL}?v={FRONTEND_VERSION}"
 
 
