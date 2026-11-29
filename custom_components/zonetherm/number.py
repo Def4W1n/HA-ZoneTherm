@@ -18,11 +18,14 @@ from .const import (
     CONF_APARTMENT_NAME,
     CONF_APARTMENTS,
     CONF_COMFORT_TARGET,
+    CONF_DELTA_OFF,
+    CONF_DELTA_ON,
     CONF_ECO_TARGET,
     CONF_ENTRY_TYPE,
     CONF_HEATING_COEFFICIENT,
     CONF_ICON,
     CONF_NIGHT_LOSS_RATE,
+    CONF_ROOMS_THRESHOLD,
     CONF_TEMP_CONTROL_MODE,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
@@ -206,15 +209,61 @@ class ZoneThermBaseNumber(
     ) -> None:
         """Initialize the base number entity."""
         super().__init__(coordinator)
+        self._entry = entry
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
             name="ZoneTherm",
         )
 
 
-class ZoneThermDeltaOnNumber(ZoneThermBaseNumber):
+class _ZoneThermGlobalNumberBase(ZoneThermBaseNumber):
+    """Shared persistence & restore logic for global boiler tuning numbers."""
+
+    _config_key: str = ""
+    _coord_attr: str = ""
+    _is_int: bool = False
+
+    def _coerce(self, value: float) -> float | int:
+        return int(round(value)) if self._is_int else float(value)
+
+    async def async_added_to_hass(self) -> None:
+        """Initialize from global entry config, or restore last entity value."""
+        await super().async_added_to_hass()
+        if self._config_key in self._entry.data:
+            setattr(
+                self.coordinator,
+                self._coord_attr,
+                self._coerce(float(self._entry.data[self._config_key])),
+            )
+            return
+        last_data = await self.async_get_last_number_data()
+        if last_data is not None and last_data.native_value is not None:
+            setattr(
+                self.coordinator,
+                self._coord_attr,
+                self._coerce(float(last_data.native_value)),
+            )
+            await self.coordinator.async_request_refresh()
+
+    @property
+    def native_value(self) -> float | int:
+        """Return current tuned value."""
+        return getattr(self.coordinator, self._coord_attr)
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Persist change back to global config entry and refresh."""
+        self.coordinator.set_global_number_persisted(
+            self._config_key, self._coerce(value)
+        )
+        self.async_write_ha_state()
+        await self.coordinator.async_refresh()
+
+
+class ZoneThermDeltaOnNumber(_ZoneThermGlobalNumberBase):
     """Hysteresis offset to start the boiler."""
 
+    _config_key = CONF_DELTA_ON
+    _coord_attr = "delta_on"
     _attr_translation_key = "delta_on"
     _attr_native_min_value = MIN_DELTA
     _attr_native_max_value = MAX_DELTA
@@ -231,29 +280,12 @@ class ZoneThermDeltaOnNumber(ZoneThermBaseNumber):
         self._attr_unique_id = f"{entry.entry_id}_delta_on"
         self.entity_id = "number.zonetherm_delta_on"
 
-    async def async_added_to_hass(self) -> None:
-        """Restore previous Delta On value if present."""
-        await super().async_added_to_hass()
-        last_data = await self.async_get_last_number_data()
-        if last_data is not None and last_data.native_value is not None:
-            self.coordinator.delta_on = float(last_data.native_value)
-            await self.coordinator.async_request_refresh()
 
-    @property
-    def native_value(self) -> float:
-        """Return current Delta On offset."""
-        return self.coordinator.delta_on
-
-    async def async_set_native_value(self, value: float) -> None:
-        """Update Delta On offset."""
-        self.coordinator.delta_on = float(value)
-        self.async_write_ha_state()
-        await self.coordinator.async_refresh()
-
-
-class ZoneThermDeltaOffNumber(ZoneThermBaseNumber):
+class ZoneThermDeltaOffNumber(_ZoneThermGlobalNumberBase):
     """Hysteresis offset to stop the boiler."""
 
+    _config_key = CONF_DELTA_OFF
+    _coord_attr = "delta_off"
     _attr_translation_key = "delta_off"
     _attr_native_min_value = MIN_DELTA
     _attr_native_max_value = MAX_DELTA
@@ -270,29 +302,13 @@ class ZoneThermDeltaOffNumber(ZoneThermBaseNumber):
         self._attr_unique_id = f"{entry.entry_id}_delta_off"
         self.entity_id = "number.zonetherm_delta_off"
 
-    async def async_added_to_hass(self) -> None:
-        """Restore previous Delta Off value if present."""
-        await super().async_added_to_hass()
-        last_data = await self.async_get_last_number_data()
-        if last_data is not None and last_data.native_value is not None:
-            self.coordinator.delta_off = float(last_data.native_value)
-            await self.coordinator.async_request_refresh()
 
-    @property
-    def native_value(self) -> float:
-        """Return current Delta Off offset."""
-        return self.coordinator.delta_off
-
-    async def async_set_native_value(self, value: float) -> None:
-        """Update Delta Off offset."""
-        self.coordinator.delta_off = float(value)
-        self.async_write_ha_state()
-        await self.coordinator.async_refresh()
-
-
-class ZoneThermRoomsThresholdNumber(ZoneThermBaseNumber):
+class ZoneThermRoomsThresholdNumber(_ZoneThermGlobalNumberBase):
     """Minimum number of hungry zones required to start the boiler."""
 
+    _config_key = CONF_ROOMS_THRESHOLD
+    _coord_attr = "rooms_threshold"
+    _is_int = True
     _attr_translation_key = "rooms_threshold"
     _attr_native_min_value = MIN_ROOMS_THRESHOLD
     _attr_native_max_value = MAX_ROOMS_THRESHOLD
@@ -307,25 +323,6 @@ class ZoneThermRoomsThresholdNumber(ZoneThermBaseNumber):
         super().__init__(coordinator, entry)
         self._attr_unique_id = f"{entry.entry_id}_rooms_threshold"
         self.entity_id = "number.zonetherm_rooms_threshold"
-
-    async def async_added_to_hass(self) -> None:
-        """Restore previous Rooms Threshold value if present."""
-        await super().async_added_to_hass()
-        last_data = await self.async_get_last_number_data()
-        if last_data is not None and last_data.native_value is not None:
-            self.coordinator.rooms_threshold = int(round(last_data.native_value))
-            await self.coordinator.async_request_refresh()
-
-    @property
-    def native_value(self) -> int:
-        """Return current hungry rooms threshold."""
-        return self.coordinator.rooms_threshold
-
-    async def async_set_native_value(self, value: float) -> None:
-        """Update hungry rooms threshold."""
-        self.coordinator.rooms_threshold = int(round(value))
-        self.async_write_ha_state()
-        await self.coordinator.async_refresh()
 
 
 class ZoneThermLearnedParameterNumber(ZoneThermBaseNumber):

@@ -19,6 +19,7 @@ from .const import (
     CONF_APARTMENT_ID,
     CONF_APARTMENTS,
     CONF_ENTRY_TYPE,
+    CONF_SEASON_MODE,
     CONF_TEMP_CONTROL_MODE,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
@@ -36,6 +37,7 @@ from .const import (
     NOTIF_CAT_LIVE_HEATING,
     NOTIF_CAT_WARNINGS,
     PLATFORMS,
+    SEASON_MODE_BUILTIN,
     SERVICE_BOOST_ZONE,
     SERVICE_SET_HOLIDAY,
     SERVICE_SET_WEEKLY_SCHEDULE,
@@ -449,6 +451,8 @@ def _cleanup_stale_registry_entries(
                 f"{entry.entry_id}_rooms_threshold",
             }
         )
+        if entry.data.get(CONF_SEASON_MODE) == SEASON_MODE_BUILTIN:
+            valid_unique_ids.add(f"{entry.entry_id}_heating_season")
         valid_device_identifiers.add((DOMAIN, entry.entry_id))
 
         for apt in entry.options.get(CONF_APARTMENTS, []):

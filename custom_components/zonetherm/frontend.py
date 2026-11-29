@@ -36,6 +36,7 @@ from .const import (
     CONF_NIGHT_START,
     CONF_PRIMARY_VALVE,
     CONF_SEASON_ENTITY,
+    CONF_SEASON_MODE,
     CONF_SECONDARY_VALVE,
     CONF_TEMP_CONTROL_MODE,
     CONF_TEMP_ENTITY,
@@ -49,6 +50,7 @@ from .const import (
     DEFAULT_NIGHT_START,
     DEFAULT_ROOM_ICON,
     DOMAIN,
+    ENTITY_HEATING_SEASON,
     ENTRY_TYPE_APARTMENT,
     ENTRY_TYPE_GLOBAL,
     NOTIF_CAT_CRITICAL,
@@ -57,6 +59,7 @@ from .const import (
     SCHEDULE_MODE_APARTMENT,
     SCHEDULE_MODE_EXTERNAL,
     SCHEDULE_MODE_HOUSE,
+    SEASON_MODE_BUILTIN,
     TEMP_CONTROL_APARTMENT,
     TEMP_CONTROL_CUSTOM,
     TEMP_CONTROL_ROOM,
@@ -231,7 +234,13 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
         header_config["boiler_entity"] = boiler
     if mode_entity := global_data.get(CONF_MODE_ENTITY):
         header_config["mode_entity"] = mode_entity
-    if season_entity := global_data.get(CONF_SEASON_ENTITY):
+    coordinator = hass.data.get(DOMAIN, {}).get("coordinator")
+    if coordinator is not None:
+        if season_entity := coordinator.effective_season_entity:
+            header_config["season_entity"] = season_entity
+    elif global_data.get(CONF_SEASON_MODE) == SEASON_MODE_BUILTIN:
+        header_config["season_entity"] = ENTITY_HEATING_SEASON
+    elif season_entity := global_data.get(CONF_SEASON_ENTITY):
         header_config["season_entity"] = season_entity
 
     ent_reg = er.async_get(hass)
@@ -251,7 +260,6 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
             ah_e, am_e = parse_time_hhmm(apt.get(CONF_NIGHT_END), default_night_end)
             apt_schedules[aid] = (f"{ah_s:02d}:{am_s:02d}", f"{ah_e:02d}:{am_e:02d}")
 
-    coordinator = hass.data.get(DOMAIN, {}).get("coordinator")
     auto_learn_enabled = (
         coordinator.auto_learn_enabled if coordinator else True
     )

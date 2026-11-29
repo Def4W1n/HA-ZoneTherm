@@ -3,35 +3,69 @@
     "step": {
       "user": {
         "title": "ZoneTherm Global Setup",
-        "description": "Configure system entities, control cycle, ventilation, and boiler protection in the categories below.",
+        "description": "Configure boiler & operation, heating season, schedule level, weather, control cycle, and protections in the categories below. Dependent details appear on the next step only if needed.",
         "sections": {
           "system_entities": {
-            "name": "System Entities & Weather",
+            "name": "Boiler & Operation Mode",
             "data": {
               "boiler_entity": "Boiler / Heating Switch",
-              "mode_entity": "Heating Mode Selector",
-              "season_entity": "Heating Season Toggle",
-              "weather_entity": "Weather Forecast Provider",
-              "outdoor_temp_entity": "Outdoor Temperature Sensor",
-              "schedule_mode": "Weekly Comfort/Eco Schedule Level"
+              "boiler_relay_mode": "Boiler Relay Mode",
+              "boiler_heartbeat_minutes": "Failsafe Keep-Alive Interval (minutes)",
+              "dry_run": "Simulation Mode (Dry Run)"
             },
             "data_description": {
               "boiler_entity": "Main switch or relay controlling the boiler or heat source.",
-              "mode_entity": "Optional input_select entity switching between Comfort and Eco modes.",
-              "season_entity": "Optional input_boolean enabling heating mode. When off, valves open to 100%.",
+              "boiler_relay_mode": "Standard sends on/off commands on change; Failsafe periodically re-sends keep-alive ON commands.",
+              "boiler_heartbeat_minutes": "Set only if Failsafe / Watchdog Relay is selected above: how often to re-send the ON command while heating is active.",
+              "dry_run": "ON (recommended initially): ZoneTherm computes all targets, virtual demands, and boiler/TRV actions in logs & dashboard without sending real commands to boiler or valves. Turn OFF for live heating control."
+            }
+          },
+          "heating_season": {
+            "name": "Heating Season",
+            "data": {
+              "season_mode": "Heating Season Control",
+              "season_entity": "External Heating Season Toggle (optional)"
+            },
+            "data_description": {
+              "season_mode": "Built-in switch creates switch.zonetherm_heating_season (defaults ON, no helper needed); External lets you use your own input_boolean below. When off, valves open to 100%.",
+              "season_entity": "Select only if you chose External Home Assistant switch / automation above."
+            }
+          },
+          "schedule_config": {
+            "name": "Comfort/Eco Weekly Schedule Level",
+            "data": {
+              "schedule_mode": "Weekly Comfort/Eco Schedule Level"
+            },
+            "data_description": {
+              "schedule_mode": "House = set one shared schedule on the next step; Apartment = set schedules per apartment or room; External = pick your own mode selector / manage per room via Home Assistant entities."
+            }
+          },
+          "weather_outdoor": {
+            "name": "Weather & Outdoor Temperature",
+            "data": {
+              "weather_entity": "Weather Forecast Provider",
+              "outdoor_temp_entity": "Outdoor Temperature Sensor"
+            },
+            "data_description": {
               "weather_entity": "Weather entity (e.g., Met.no) used for overnight hourly temperature forecasts.",
-              "outdoor_temp_entity": "Optional fallback outdoor temperature sensor if weather forecast is unavailable.",
-              "schedule_mode": "House = one shared schedule; Apartment = choose per-apartment or per-room schedules; External = manage via your own Home Assistant entities per room."
+              "outdoor_temp_entity": "Optional fallback outdoor temperature sensor if weather forecast is unavailable."
             }
           },
           "regulation_cycle": {
             "name": "Control Cycle",
             "data": {
-              "update_interval": "Control Cycle Interval (minutes)",
+              "update_interval": "Control Cycle Interval (minutes)"
+            },
+            "data_description": {
+              "update_interval": "Periodic evaluation interval (default: 3 min). ZoneTherm also recalculates immediately on room temperature changes, window open/close events, target temperature changes, mode/season switches, boiler changes, or 30-min schedule transitions."
+            }
+          },
+          "thermal_model": {
+            "name": "Thermal Model & Auto-Learn",
+            "data": {
               "auto_learn_enabled": "Auto-Learn Thermal Parameters"
             },
             "data_description": {
-              "update_interval": "How often ZoneTherm periodically re-evaluates temperatures and valves (default: 3 minutes).",
               "auto_learn_enabled": "Automatically calibrates each room's thermal response coefficient and overnight heat loss rate from real heating/cooling cycles. Locks manual editing of these values while enabled."
             }
           },
@@ -46,31 +80,63 @@
               "post_ventilation_delay": "Minutes to keep TRVs closed after closing a window so air temperature stabilizes before recalculating (0 = immediate, default: 3 minutes)."
             }
           },
+          "boiler_control": {
+            "name": "Boiler Switching & Hysteresis",
+            "data": {
+              "delta_on": "Boiler Start Hysteresis (°C)",
+              "delta_off": "Boiler Stop Hysteresis (°C)",
+              "rooms_threshold": "Minimum Active Zones to Start Boiler"
+            },
+            "data_description": {
+              "delta_on": "Temperature deficit below target required for a room to demand boiler start (default: 0.2 °C; synced with number.zonetherm_delta_on).",
+              "delta_off": "Margin below target at which a room stops demanding heat while boiler is running (default: 0.0 °C; synced with number.zonetherm_delta_off).",
+              "rooms_threshold": "Minimum number of hungry rooms required to fire the boiler (Boost & Anti-Freeze bypass this quorum; default: 3; synced with number.zonetherm_rooms_threshold)."
+            }
+          },
           "hardware_protection": {
-            "name": "Boiler Protection & Valve Maintenance",
+            "name": "Boiler Protection",
             "data": {
               "min_boiler_run_minutes": "Minimum Boiler Run Time (minutes)",
               "min_boiler_off_minutes": "Minimum Boiler Off Time (minutes)",
-              "min_total_valve_open": "Minimum Total Valve Opening During Boiler Run (%)",
-              "boiler_relay_mode": "Boiler Relay Mode",
-              "boiler_heartbeat_minutes": "Failsafe Keep-Alive Interval (minutes)",
+              "min_total_valve_open": "Minimum Total Valve Opening During Boiler Run (%)"
+            },
+            "data_description": {
+              "min_boiler_run_minutes": "Prevents short-cycling by keeping the boiler running for at least this duration once started (0 = disabled).",
+              "min_boiler_off_minutes": "Enforces a cooldown pause after the boiler stops before it can start again (0 = disabled).",
+              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running (100% = equivalent of one fully open radiator, 0 = disabled)."
+            }
+          },
+          "anti_seize_freeze": {
+            "name": "Valve Exercise & Freeze Protection",
+            "data": {
               "anti_seize_enabled": "Enable Off-Season Valve Anti-Seize Exercise",
               "anti_freeze_enabled": "Enable Freeze Protection (Anti-Freeze, active even when season is off)",
               "anti_freeze_temp": "Anti-Freeze Threshold Temperature (°C)"
             },
             "data_description": {
-              "min_boiler_run_minutes": "Prevents short-cycling by keeping the boiler running for at least this duration once started (0 = disabled).",
-              "min_boiler_off_minutes": "Enforces a cooldown pause after the boiler stops before it can start again (0 = disabled).",
-              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running (100% = equivalent of one fully open radiator, 0 = disabled).",
-              "boiler_relay_mode": "Choose standard on/off state commands or periodic failsafe keep-alive ON commands.",
-              "boiler_heartbeat_minutes": "How often to re-send the ON command to a failsafe/auto-off relay while heating is active.",
               "anti_seize_enabled": "When heating season is off, exercises all TRV valves every Sunday at 10:00 (closes to 0% for 2 minutes, then returns to 100%).",
-              "anti_freeze_enabled": "Protects rooms from freezing even when heating season is off or Eco/Holiday/window states are active. Starts the boiler for any room below threshold and closes warm rooms while heating.",
-              "anti_freeze_temp": "Minimum safety temperature in °C before Anti-Freeze engages (+1.0 °C hysteresis to turn off, default: 7.0 °C)."
+              "anti_freeze_enabled": "Protects rooms from freezing even when heating season is off or Eco/Holiday/window states are active. Starts the boiler for any room below the threshold temperature.",
+              "anti_freeze_temp": "Applies only when Freeze Protection is enabled above: minimum safety temperature in °C before Anti-Freeze engages (+1.0 °C hysteresis to turn off, default: 7.0 °C)."
             }
           },
+          "notifications": {
+            "name": "Mobile Notifications",
+            "description": "Mobile push notifications (live heating, warnings, and Anti-Freeze) require apartments and rooms to be created first. Once you finish setup and add your apartments and rooms, return to ZoneTherm Configure or manage recipients directly inside the Heating Control Center dashboard card."
+          }
+        }
+      },
+      "global_details": {
+        "title": "Schedule & Mode Configuration",
+        "description": "Configure the weekly schedule or external heating mode entity for the selected schedule level.",
+        "data": {
+          "mode_entity": "Heating Mode Selector"
+        },
+        "data_description": {
+          "mode_entity": "Optional input_select entity switching between Comfort and Eco modes."
+        },
+        "sections": {
           "weekly_schedule": {
-            "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+            "name": "House Weekly Comfort/Eco Schedule (30-min intervals)",
             "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
             "data": {
               "mon": "Monday (Comfort times)",
@@ -128,9 +194,15 @@
             "data_description": {
               "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
               "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
-              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule or each room has its own schedule."
+              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule (configured on the next step) or each room has its own schedule."
             }
-          },
+          }
+        }
+      },
+      "apartments_schedule": {
+        "title": "Apartment Weekly Schedule ({apartment_name})",
+        "description": "Configure the shared Comfort/Eco weekly schedule for apartment {apartment_name}.",
+        "sections": {
           "weekly_schedule": {
             "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
             "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
@@ -184,9 +256,15 @@
             "data_description": {
               "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
               "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
-              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule or each room has its own schedule."
+              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule (configured on the next step) or each room has its own schedule."
             }
-          },
+          }
+        }
+      },
+      "add_apartment_schedule": {
+        "title": "Apartment Weekly Schedule ({apartment_name})",
+        "description": "Configure the shared Comfort/Eco weekly schedule for apartment {apartment_name}.",
+        "sections": {
           "weekly_schedule": {
             "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
             "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
@@ -210,10 +288,141 @@
             }
           }
         }
+      },
+      "setup_rooms": {
+        "title": "Rooms Setup",
+        "description": "Apartments configured: {summary}\n\nYou can add rooms right now or finish setup and add rooms later from each apartment entry.",
+        "menu_options": {
+          "wizard_room": "Add a room to an apartment",
+          "wizard_finish": "Finish setup"
+        }
+      },
+      "add_apartment_rooms": {
+        "title": "Rooms in {apartment_name}",
+        "description": "Current setup: {summary}\n\nYou can add rooms into {apartment_name} right now or finish and save.",
+        "menu_options": {
+          "wizard_room": "Add a room to {apartment_name}",
+          "add_apartment_finish": "Finish and save apartment"
+        }
+      },
+      "wizard_room": {
+        "title": "Add Room ({apartment_name})",
+        "description": "Configure a room, its temperature sensor and TRV valves.",
+        "data": {
+          "apartment_id": "Target Apartment"
+        },
+        "data_description": {
+          "apartment_id": "Choose which apartment this room belongs to."
+        },
+        "sections": {
+          "room_hardware": {
+            "name": "Room & Hardware",
+            "data": {
+              "zone_name": "Zone Name",
+              "icon": "Zone Icon (Optional)",
+              "temp_entity": "Room Temperature Sensor",
+              "primary_valve": "Primary TRV Valve",
+              "battery_entity": "Primary TRV Battery (Optional)",
+              "secondary_valve": "Secondary TRV Valve (Optional)",
+              "battery_entity_2": "Secondary TRV Battery (Optional)",
+              "temp_control_mode": "Temperature Control Mode",
+              "external_schedule_entity": "External Comfort/Eco Schedule Entity (Optional)"
+            },
+            "data_description": {
+              "zone_name": "Pick a preset room name or type your own custom name.",
+              "icon": "Optional icon for this zone's entities (auto-selected from preset if left blank).",
+              "temp_entity": "Current ambient temperature sensor for this zone.",
+              "primary_valve": "Main radiator valve position entity (number).",
+              "battery_entity": "Optional battery sensor for the primary TRV valve (auto-detected if left blank).",
+              "secondary_valve": "Optional second radiator valve position entity for dual-radiator rooms.",
+              "battery_entity_2": "Optional battery sensor for the second TRV valve (auto-detected if left blank).",
+              "temp_control_mode": "Choose target temperature source: By Apartment (shared), By Room (ZoneTherm room entities), or External (custom HA helpers/automations).",
+              "external_schedule_entity": "Unlocked in External mode: Home Assistant schedule, calendar, input_boolean, switch, or input_select entity (on/Comfort = Comfort, otherwise Eco)."
+            }
+          },
+          "thermal_night": {
+            "name": "Thermal Response & Night Lock",
+            "description": "Heating demand factor and overnight heat loss rate appear only when Auto-Learn Thermal Parameters is turned OFF in Global Settings (while Auto-Learn is ON, ZoneTherm calibrates them automatically).",
+            "data": {
+              "heating_coefficient": "Heating Demand Factor",
+              "night_loss_rate": "Overnight Heat Loss Rate (°C/h)",
+              "night_lock_enabled": "Enable Night Silent Lock & Morning Pre-Warm"
+            },
+            "data_description": {
+              "heating_coefficient": "Heating speed multiplier (0.3–3.0). Higher values open this valve wider relative to slower zones.",
+              "night_loss_rate": "Baseline hourly temperature drop overnight (0.01–1.0 °C/h) used for 07:00 morning pre-warm prediction.",
+              "night_lock_enabled": "When enabled, locks TRV motors overnight after setting a predictive morning pre-warm position."
+            }
+          },
+          "ventilation_ui": {
+            "name": "Ventilation & Dashboard",
+            "data": {
+              "ventilation_mode": "Ventilation Detection Mode",
+              "window_sensors": "Window / Door Sensors (0 or more)",
+              "chart_url": "External Chart / Dashboard URL (Optional)"
+            },
+            "data_description": {
+              "ventilation_mode": "Choose whether ventilation unlocks and recalculates the valve on temperature drop, closes TRVs while window sensors are open, or is disabled.",
+              "window_sensors": "Select 0 or more binary sensors (windows/doors) for this room. Active when Ventilation Detection Mode is set to Window sensors.",
+              "chart_url": "Optional URL (e.g., Grafana panel or dashboard link) embedded inside this room's popup card."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+            "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card.",
+            "data": {
+              "mon": "Monday (Comfort times)",
+              "tue": "Tuesday (Comfort times)",
+              "wed": "Wednesday (Comfort times)",
+              "thu": "Thursday (Comfort times)",
+              "fri": "Friday (Comfort times)",
+              "sat": "Saturday (Comfort times)",
+              "sun": "Sunday (Comfort times)"
+            },
+            "data_description": {
+              "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
+              "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
+              "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
+            }
+          }
+        }
+      },
+      "wizard_room_temps": {
+        "title": "Built-in Room Target Temperatures",
+        "description": "Set initial Comfort and Eco target temperatures for this zone's built-in ZoneTherm entities.",
+        "data": {
+          "comfort_target": "Comfort Target Temperature",
+          "eco_target": "Eco Target Temperature"
+        },
+        "data_description": {
+          "comfort_target": "Initial Comfort target temperature for this room.",
+          "eco_target": "Initial Eco / Away target temperature for this room."
+        }
+      },
+      "wizard_custom_temps": {
+        "title": "Custom Target Temperatures",
+        "description": "Link external input_number helpers for custom automations, or specify fixed fallback values.",
+        "data": {
+          "comfort_temp_entity": "Comfort Target Entity (Optional)",
+          "comfort_target": "Comfort Target Temperature",
+          "eco_temp_entity": "Eco Target Entity (Optional)",
+          "eco_target": "Eco Target Temperature"
+        },
+        "data_description": {
+          "comfort_temp_entity": "Optional input_number or number entity providing the Comfort setpoint.",
+          "comfort_target": "Target temperature entity (input_number) or fixed value for Comfort mode.",
+          "eco_temp_entity": "Optional input_number or number entity providing the Eco setpoint.",
+          "eco_target": "Target temperature entity (input_number) or fixed value for Eco / Away mode."
+        }
       }
     },
     "error": {
       "duplicate_apartment_name": "An apartment with this name already exists.",
+      "duplicate_zone_name": "A room with this name already exists in this apartment.",
       "invalid_schedule_format": "Invalid schedule time range (use HH:MM-HH:MM on 30-min steps, e.g., 06:00-08:30, 16:00-22:00)."
     },
     "abort": {
@@ -239,9 +448,9 @@
     },
     "temp_control_mode": {
       "options": {
-        "apartment": "Follow this apartment",
-        "room": "Room built-in target entities",
-        "custom": "Custom external helpers / automations"
+        "apartment": "By Apartment",
+        "room": "By Room",
+        "custom": "External (custom HA entities)"
       }
     },
     "ventilation_mode": {
@@ -264,10 +473,22 @@
         "external": "Manage myself (external HA entities per room)"
       }
     },
+    "season_mode": {
+      "options": {
+        "builtin": "ZoneTherm built-in switch (switch.zonetherm_heating_season)",
+        "external": "My own Home Assistant switch / automation (input_boolean)"
+      }
+    },
     "apartment_schedule_mode": {
       "options": {
         "apartment": "One shared schedule for this apartment",
         "room": "Separate schedule for each room"
+      }
+    },
+    "notif_scope": {
+      "options": {
+        "house": "Shared rules for the whole house",
+        "apartment": "Per-apartment notification rules"
       }
     }
   },
@@ -304,23 +525,22 @@
                 "battery_entity": "Optional battery sensor for the primary TRV valve (auto-detected if left blank).",
                 "secondary_valve": "Optional second radiator valve position entity for dual-radiator rooms.",
                 "battery_entity_2": "Optional battery sensor for the second TRV valve (auto-detected if left blank).",
-                "temp_control_mode": "Choose whether to follow this apartment's temperatures, use ZoneTherm built-in room entities, or link external helpers.",
+                "temp_control_mode": "Choose target temperature source: By Apartment (shared), By Room (ZoneTherm room entities), or External (custom HA helpers/automations).",
                 "external_schedule_entity": "Unlocked in External mode: Home Assistant schedule, calendar, input_boolean, switch, or input_select entity (on/Comfort = Comfort, otherwise Eco)."
               }
             },
             "thermal_night": {
               "name": "Thermal Response & Night Lock",
+              "description": "Heating demand factor and overnight heat loss rate appear only when Auto-Learn Thermal Parameters is turned OFF in Global Settings (while Auto-Learn is ON, ZoneTherm calibrates them automatically).",
               "data": {
                 "heating_coefficient": "Heating Demand Factor",
                 "night_loss_rate": "Overnight Heat Loss Rate (°C/h)",
-                "night_lock_enabled": "Enable Night Silent Lock & Morning Pre-Warm",
-                "holiday_entity": "Away / Holiday Toggle (Optional)"
+                "night_lock_enabled": "Enable Night Silent Lock & Morning Pre-Warm"
               },
               "data_description": {
                 "heating_coefficient": "Heating speed multiplier (0.3–3.0). Higher values open this valve wider relative to slower zones.",
                 "night_loss_rate": "Baseline hourly temperature drop overnight (0.01–1.0 °C/h) used for 07:00 morning pre-warm prediction.",
-                "night_lock_enabled": "When enabled, locks TRV motors between 21:00 and 07:00 after setting a predictive morning pre-warm position. Disable for living areas where overnight valve movement is acceptable.",
-                "holiday_entity": "Optional input_boolean forcing Eco temperature for this zone."
+                "night_lock_enabled": "When enabled, locks TRV motors between 21:00 and 07:00 after setting a predictive morning pre-warm position. Disable for living areas where overnight valve movement is acceptable."
               }
             },
             "ventilation_ui": {
@@ -430,9 +650,15 @@
             "data_description": {
               "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
               "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
-              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule or each room has its own schedule."
+              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule (configured on the next step) or each room has its own schedule."
             }
-          },
+          }
+        }
+      },
+      "edit_apartment_schedule": {
+        "title": "Apartment Weekly Schedule ({apartment_name})",
+        "description": "Edit the shared Comfort/Eco weekly schedule for apartment {apartment_name}.",
+        "sections": {
           "weekly_schedule": {
             "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
             "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
@@ -459,35 +685,69 @@
       },
       "global_settings": {
         "title": "ZoneTherm Global Settings",
-        "description": "Configure system entities, control cycle, ventilation, and boiler protection in the categories below.",
+        "description": "Configure boiler & operation, heating season, schedule level, weather, control cycle, and protections in the categories below. Dependent details appear on the next step only if needed.",
         "sections": {
           "system_entities": {
-            "name": "System Entities & Weather",
+            "name": "Boiler & Operation Mode",
             "data": {
               "boiler_entity": "Boiler / Heating Switch",
-              "mode_entity": "Heating Mode Selector",
-              "season_entity": "Heating Season Toggle",
-              "weather_entity": "Weather Forecast Provider",
-              "outdoor_temp_entity": "Outdoor Temperature Sensor",
-              "schedule_mode": "Weekly Comfort/Eco Schedule Level"
+              "boiler_relay_mode": "Boiler Relay Mode",
+              "boiler_heartbeat_minutes": "Failsafe Keep-Alive Interval (minutes)",
+              "dry_run": "Simulation Mode (Dry Run)"
             },
             "data_description": {
               "boiler_entity": "Main switch or relay controlling the boiler or heat source.",
-              "mode_entity": "Optional input_select entity switching between Comfort and Eco modes.",
-              "season_entity": "Optional input_boolean enabling heating mode. When off, valves open to 100%.",
+              "boiler_relay_mode": "Standard sends on/off commands on change; Failsafe periodically re-sends keep-alive ON commands.",
+              "boiler_heartbeat_minutes": "Set only if Failsafe / Watchdog Relay is selected above: how often to re-send the ON command while heating is active.",
+              "dry_run": "ON (recommended initially): ZoneTherm computes all targets, virtual demands, and boiler/TRV actions in logs & dashboard without sending real commands to boiler or valves. Turn OFF for live heating control."
+            }
+          },
+          "heating_season": {
+            "name": "Heating Season",
+            "data": {
+              "season_mode": "Heating Season Control",
+              "season_entity": "External Heating Season Toggle (optional)"
+            },
+            "data_description": {
+              "season_mode": "Built-in switch creates switch.zonetherm_heating_season (defaults ON, no helper needed); External lets you use your own input_boolean below. When off, valves open to 100%.",
+              "season_entity": "Select only if you chose External Home Assistant switch / automation above."
+            }
+          },
+          "schedule_config": {
+            "name": "Comfort/Eco Weekly Schedule Level",
+            "data": {
+              "schedule_mode": "Weekly Comfort/Eco Schedule Level"
+            },
+            "data_description": {
+              "schedule_mode": "House = set one shared schedule on the next step; Apartment = set schedules per apartment or room; External = pick your own mode selector / manage per room via Home Assistant entities."
+            }
+          },
+          "weather_outdoor": {
+            "name": "Weather & Outdoor Temperature",
+            "data": {
+              "weather_entity": "Weather Forecast Provider",
+              "outdoor_temp_entity": "Outdoor Temperature Sensor"
+            },
+            "data_description": {
               "weather_entity": "Weather entity (e.g., Met.no) used for overnight hourly temperature forecasts.",
-              "outdoor_temp_entity": "Optional fallback outdoor temperature sensor if weather forecast is unavailable.",
-              "schedule_mode": "House = one shared schedule; Apartment = choose per-apartment or per-room schedules; External = manage via your own Home Assistant entities per room."
+              "outdoor_temp_entity": "Optional fallback outdoor temperature sensor if weather forecast is unavailable."
             }
           },
           "regulation_cycle": {
             "name": "Control Cycle",
             "data": {
-              "update_interval": "Control Cycle Interval (minutes)",
+              "update_interval": "Control Cycle Interval (minutes)"
+            },
+            "data_description": {
+              "update_interval": "Periodic evaluation interval (default: 3 min). ZoneTherm also recalculates immediately on room temperature changes, window open/close events, target temperature changes, mode/season switches, boiler changes, or 30-min schedule transitions."
+            }
+          },
+          "thermal_model": {
+            "name": "Thermal Model & Auto-Learn",
+            "data": {
               "auto_learn_enabled": "Auto-Learn Thermal Parameters"
             },
             "data_description": {
-              "update_interval": "How often ZoneTherm periodically re-evaluates temperatures and valves (default: 3 minutes).",
               "auto_learn_enabled": "Automatically calibrates each room's thermal response coefficient and overnight heat loss rate from real heating/cooling cycles. Locks manual editing of these values while enabled."
             }
           },
@@ -502,31 +762,75 @@
               "post_ventilation_delay": "Minutes to keep TRVs closed after closing a window so air temperature stabilizes before recalculating (0 = immediate, default: 3 minutes)."
             }
           },
+          "boiler_control": {
+            "name": "Boiler Switching & Hysteresis",
+            "data": {
+              "delta_on": "Boiler Start Hysteresis (°C)",
+              "delta_off": "Boiler Stop Hysteresis (°C)",
+              "rooms_threshold": "Minimum Active Zones to Start Boiler"
+            },
+            "data_description": {
+              "delta_on": "Temperature deficit below target required for a room to demand boiler start (default: 0.2 °C; synced with number.zonetherm_delta_on).",
+              "delta_off": "Margin below target at which a room stops demanding heat while boiler is running (default: 0.0 °C; synced with number.zonetherm_delta_off).",
+              "rooms_threshold": "Minimum number of hungry rooms required to fire the boiler (Boost & Anti-Freeze bypass this quorum; default: 3; synced with number.zonetherm_rooms_threshold)."
+            }
+          },
           "hardware_protection": {
-            "name": "Boiler Protection & Valve Maintenance",
+            "name": "Boiler Protection",
             "data": {
               "min_boiler_run_minutes": "Minimum Boiler Run Time (minutes)",
               "min_boiler_off_minutes": "Minimum Boiler Off Time (minutes)",
-              "min_total_valve_open": "Minimum Total Valve Opening During Boiler Run (%)",
-              "boiler_relay_mode": "Boiler Relay Mode",
-              "boiler_heartbeat_minutes": "Failsafe Keep-Alive Interval (minutes)",
+              "min_total_valve_open": "Minimum Total Valve Opening During Boiler Run (%)"
+            },
+            "data_description": {
+              "min_boiler_run_minutes": "Prevents short-cycling by keeping the boiler running for at least this duration once started (0 = disabled).",
+              "min_boiler_off_minutes": "Enforces a cooldown pause after the boiler stops before it can start again (0 = disabled).",
+              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running (100% = equivalent of one fully open radiator, 0 = disabled)."
+            }
+          },
+          "anti_seize_freeze": {
+            "name": "Valve Exercise & Freeze Protection",
+            "data": {
               "anti_seize_enabled": "Enable Off-Season Valve Anti-Seize Exercise",
               "anti_freeze_enabled": "Enable Freeze Protection (Anti-Freeze, active even when season is off)",
               "anti_freeze_temp": "Anti-Freeze Threshold Temperature (°C)"
             },
             "data_description": {
-              "min_boiler_run_minutes": "Prevents short-cycling by keeping the boiler running for at least this duration once started (0 = disabled).",
-              "min_boiler_off_minutes": "Enforces a cooldown pause after the boiler stops before it can start again (0 = disabled).",
-              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running (100% = equivalent of one fully open radiator, 0 = disabled).",
-              "boiler_relay_mode": "Choose standard on/off state commands or periodic failsafe keep-alive ON commands.",
-              "boiler_heartbeat_minutes": "How often to re-send the ON command to a failsafe/auto-off relay while heating is active.",
               "anti_seize_enabled": "When heating season is off, exercises all TRV valves every Sunday at 10:00 (closes to 0% for 2 minutes, then returns to 100%).",
-              "anti_freeze_enabled": "Protects rooms from freezing even when heating season is off or Eco/Holiday/window states are active. Starts the boiler for any room below threshold and closes warm rooms while heating.",
-              "anti_freeze_temp": "Minimum safety temperature in °C before Anti-Freeze engages (+1.0 °C hysteresis to turn off, default: 7.0 °C)."
+              "anti_freeze_enabled": "Protects rooms from freezing even when heating season is off or Eco/Holiday/window states are active. Starts the boiler for any room below the threshold temperature.",
+              "anti_freeze_temp": "Applies only when Freeze Protection is enabled above: minimum safety temperature in °C before Anti-Freeze engages (+1.0 °C hysteresis to turn off, default: 7.0 °C)."
             }
           },
+          "notifications": {
+            "name": "Mobile Notifications",
+            "description": "Configure general mobile notification settings here, or manage recipients per person/device directly inside the Heating Control Center dashboard card.",
+            "data": {
+              "notif_enabled": "Enable Mobile Notifications",
+              "notif_scope": "Notification Scope",
+              "notif_dashboard_url": "Notification Tap Dashboard URL",
+              "notif_configure_recipients": "Edit Recipients & Categories on Next Step"
+            },
+            "data_description": {
+              "notif_enabled": "Master toggle for live heating, warning, and Anti-Freeze mobile push notifications.",
+              "notif_scope": "House = shared recipient rules; Apartment = separate recipient rules per apartment container.",
+              "notif_dashboard_url": "Target dashboard path opened when tapping a notification (default: /lovelace/0).",
+              "notif_configure_recipients": "Enable to assign mobile targets to Live Heating, Warnings, and Critical Anti-Freeze in the follow-up step."
+            }
+          }
+        }
+      },
+      "global_details": {
+        "title": "Schedule & Mode Configuration",
+        "description": "Configure the weekly schedule or external heating mode entity for the selected schedule level.",
+        "data": {
+          "mode_entity": "Heating Mode Selector"
+        },
+        "data_description": {
+          "mode_entity": "Optional input_select entity switching between Comfort and Eco modes."
+        },
+        "sections": {
           "weekly_schedule": {
-            "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+            "name": "House Weekly Comfort/Eco Schedule (30-min intervals)",
             "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
             "data": {
               "mon": "Monday (Comfort times)",
@@ -548,6 +852,15 @@
             }
           }
         }
+      },
+      "notification_recipients": {
+        "title": "Mobile Notification Recipients",
+        "description": "Choose which users/devices receive each notification category (or manage and test them anytime in the Heating Control Center dashboard card).",
+        "data": {
+          "notif_live_targets": "Live Heating Updates (persistent chronometer)",
+          "notif_warning_targets": "Bundled Warnings (low battery, offline sensor/TRV)",
+          "notif_critical_targets": "Critical Anti-Freeze Alerts (bypasses silent mode)"
+        }
       }
     },
     "error": {
@@ -559,6 +872,9 @@
     "switch": {
       "dry_run": {
         "name": "Simulation Mode (Dry Run)"
+      },
+      "heating_season": {
+        "name": "Heating Season"
       },
       "apartment_holiday": {
         "name": "Holiday Mode"

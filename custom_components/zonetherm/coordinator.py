@@ -46,6 +46,9 @@ from .const import (
     CONF_BOILER_RELAY_MODE,
     CONF_COMFORT_TARGET,
     CONF_COMFORT_TEMP_ENTITY,
+    CONF_DELTA_OFF,
+    CONF_DELTA_ON,
+    CONF_DRY_RUN,
     CONF_ECO_TARGET,
     CONF_ECO_TEMP_ENTITY,
     CONF_ENTRY_TYPE,
@@ -64,8 +67,10 @@ from .const import (
     CONF_OUTDOOR_TEMP_ENTITY,
     CONF_POST_VENTILATION_DELAY,
     CONF_PRIMARY_VALVE,
+    CONF_ROOMS_THRESHOLD,
     CONF_SCHEDULE_MODE,
     CONF_SEASON_ENTITY,
+    CONF_SEASON_MODE,
     CONF_SECONDARY_VALVE,
     CONF_TEMP_CONTROL_MODE,
     CONF_TEMP_ENTITY,
@@ -105,6 +110,7 @@ from .const import (
     DEFAULT_VENTILATION_MODE,
     DEFAULT_VENTILATION_TEMP_DROP,
     DOMAIN,
+    ENTITY_HEATING_SEASON,
     ENTRY_TYPE_APARTMENT,
     ENTRY_TYPE_GLOBAL,
     MAX_ANTI_FREEZE_TEMP,
@@ -138,6 +144,8 @@ from .const import (
     SCHEDULE_MODE_APARTMENT,
     SCHEDULE_MODE_EXTERNAL,
     SCHEDULE_MODE_HOUSE,
+    SEASON_MODE_BUILTIN,
+    SEASON_MODE_EXTERNAL,
     SENSOR_OUTAGE_GRACE_SECONDS,
     SENSOR_OUTAGE_VALVE_POSITION,
     SUBENTRY_TYPE_ROOM,
@@ -306,10 +314,17 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 hass, _LOGGER, cooldown=0.0, immediate=True
             ),
         )
-        self.dry_run: bool = DEFAULT_DRY_RUN
-        self.delta_on: float = DEFAULT_DELTA_ON
-        self.delta_off: float = DEFAULT_DELTA_OFF
-        self.rooms_threshold: int = DEFAULT_ROOMS_THRESHOLD
+        self.dry_run: bool = bool(self.global_data.get(CONF_DRY_RUN, DEFAULT_DRY_RUN))
+        self.builtin_season_on: bool = True
+        self.delta_on: float = float(
+            self.global_data.get(CONF_DELTA_ON, DEFAULT_DELTA_ON)
+        )
+        self.delta_off: float = float(
+            self.global_data.get(CONF_DELTA_OFF, DEFAULT_DELTA_OFF)
+        )
+        self.rooms_threshold: int = int(
+            round(float(self.global_data.get(CONF_ROOMS_THRESHOLD, DEFAULT_ROOMS_THRESHOLD)))
+        )
 
         self.zone_coefficients: dict[str, float] = {}
         self.zone_night_loss_rates: dict[str, float] = {}
@@ -449,17 +464,29 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         return SCHEDULE_MODE_EXTERNAL
 
     @property
+    def season_mode(self) -> str:
+        """Return heating season source ('builtin' or 'external')."""
+        raw = self.global_data.get(CONF_SEASON_MODE)
+        if raw in (SEASON_MODE_BUILTIN, SEASON_MODE_EXTERNAL):
+            return raw
+        return SEASON_MODE_EXTERNAL
+
+    @property
+    def effective_season_entity(self) -> str | None:
+        """Return entity ID driving heating season (built-in switch or external helper)."""
+        if self.season_mode == SEASON_MODE_BUILTIN:
+            return ENTITY_HEATING_SEASON
+        return self.global_data.get(CONF_SEASON_ENTITY)
+
+    @property
     def notification_settings(self) -> dict[str, Any]:
         """Return normalized mobile notification settings."""
         return normalize_notification_settings(
             self.global_data.get(CONF_NOTIFICATION_SETTINGS)
         )
 
-    async def async_set_notification_settings(
-        self, settings: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Persist mobile notification settings on the global entry without reloading."""
-        norm = normalize_notification_settings(settings)
+    def _persist_global_fields(self, updates: dict[str, Any]) -> None:
+        """Persist keys on the global config entry without triggering integration reload."""
         domain_data = self.hass.data.setdefault(DOMAIN, {})
         suppress: dict[str, int] = domain_data.setdefault(
             "suppress_reload_entries", {}
@@ -467,12 +494,34 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             if entry.data.get(CONF_ENTRY_TYPE, ENTRY_TYPE_GLOBAL) == ENTRY_TYPE_GLOBAL:
                 new_data = dict(entry.data)
-                new_data[CONF_NOTIFICATION_SETTINGS] = norm
+                new_data.update(updates)
                 suppress[entry.entry_id] = suppress.get(entry.entry_id, 0) + 1
                 self.hass.config_entries.async_update_entry(entry, data=new_data)
                 break
+
+    async def async_set_notification_settings(
+        self, settings: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Persist mobile notification settings on the global entry without reloading."""
+        norm = normalize_notification_settings(settings)
+        self._persist_global_fields({CONF_NOTIFICATION_SETTINGS: norm})
         await self.async_refresh()
         return norm
+
+    def set_dry_run_persisted(self, enabled: bool) -> None:
+        """Update dry_run flag and persist CONF_DRY_RUN on global entry without reloading."""
+        self.dry_run = enabled
+        self._persist_global_fields({CONF_DRY_RUN: enabled})
+
+    def set_global_number_persisted(self, key: str, value: float | int) -> None:
+        """Update delta_on/delta_off/rooms_threshold and persist without reloading."""
+        if key == CONF_DELTA_ON:
+            self.delta_on = float(value)
+        elif key == CONF_DELTA_OFF:
+            self.delta_off = float(value)
+        elif key == CONF_ROOMS_THRESHOLD:
+            self.rooms_threshold = int(round(float(value)))
+        self._persist_global_fields({key: self.rooms_threshold if key == CONF_ROOMS_THRESHOLD else float(value)})
 
     async def async_send_test_notification(
         self,
@@ -1324,6 +1373,16 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
     @callback
     def sync_config_defaults(self) -> None:
         """Synchronize default maps and coordinator interval when entries change."""
+        if CONF_DRY_RUN in self.global_data:
+            self.dry_run = bool(self.global_data[CONF_DRY_RUN])
+        if CONF_DELTA_ON in self.global_data:
+            self.delta_on = float(self.global_data[CONF_DELTA_ON])
+        if CONF_DELTA_OFF in self.global_data:
+            self.delta_off = float(self.global_data[CONF_DELTA_OFF])
+        if CONF_ROOMS_THRESHOLD in self.global_data:
+            self.rooms_threshold = int(
+                round(float(self.global_data[CONF_ROOMS_THRESHOLD]))
+            )
         desired_interval = timedelta(minutes=self.update_interval_minutes)
         if self.update_interval != desired_interval:
             self.update_interval = desired_interval
@@ -1639,7 +1698,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         return state.state == STATE_ON
 
     def _resolve_season_on(self) -> bool | None:
-        """Determine whether heating season is active (defaults True if unconfigured)."""
+        """Determine whether heating season is active (built-in switch, external entity, or True)."""
+        if self.season_mode == SEASON_MODE_BUILTIN:
+            return bool(self.builtin_season_on)
         season_entity = self.global_data.get(CONF_SEASON_ENTITY)
         if not season_entity:
             return True

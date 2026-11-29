@@ -17,14 +17,17 @@ from .const import (
     CONF_APARTMENT_ID,
     CONF_APARTMENT_NAME,
     CONF_APARTMENTS,
+    CONF_DRY_RUN,
     CONF_ENTRY_TYPE,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
     DOMAIN,
+    ENTITY_HEATING_SEASON,
     ENTRY_TYPE_APARTMENT,
     ENTRY_TYPE_GLOBAL,
     MODE_COMFORT,
     SCHEDULE_MODE_EXTERNAL,
+    SEASON_MODE_BUILTIN,
 )
 from .coordinator import ZoneThermCoordinator, get_entry_zones
 
@@ -51,6 +54,8 @@ async def async_setup_entry(
         async_add_entities(entities)
     else:
         entities.append(ZoneThermDryRunSwitch(coordinator, entry))
+        if coordinator.season_mode == SEASON_MODE_BUILTIN:
+            entities.append(ZoneThermHeatingSeasonSwitch(coordinator, entry))
         for apt in entry.options.get(CONF_APARTMENTS, []):
             entities.append(
                 ZoneThermApartmentHolidaySwitch(
@@ -91,6 +96,7 @@ class ZoneThermDryRunSwitch(
     ) -> None:
         """Initialize the dry run switch."""
         super().__init__(coordinator)
+        self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_dry_run"
         self.entity_id = "switch.zonetherm_dry_run"
         self._attr_device_info = DeviceInfo(
@@ -99,8 +105,11 @@ class ZoneThermDryRunSwitch(
         )
 
     async def async_added_to_hass(self) -> None:
-        """Restore previous dry-run state (defaults to ON on fresh install)."""
+        """Restore previous dry-run state (respecting explicit config value if present)."""
         await super().async_added_to_hass()
+        if CONF_DRY_RUN in self._entry.data:
+            self.coordinator.dry_run = bool(self._entry.data[CONF_DRY_RUN])
+            return
         last_state = await self.async_get_last_state()
         if last_state is not None:
             if last_state.state == STATE_OFF:
@@ -148,20 +157,22 @@ class ZoneThermDryRunSwitch(
             attrs["simulated_boiler_last_changed"] = (
                 self.coordinator.simulated_boiler_last_changed.isoformat()
             )
-        for key in ("boiler_entity", "mode_entity", "season_entity"):
+        for key in ("boiler_entity", "mode_entity"):
             if val := global_data.get(key):
                 attrs[key] = val
+        if season_ent := self.coordinator.effective_season_entity:
+            attrs["season_entity"] = season_ent
         return attrs
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable dry-run mode."""
-        self.coordinator.dry_run = True
+        self.coordinator.set_dry_run_persisted(True)
         self.async_write_ha_state()
         await self.coordinator.async_refresh()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable dry-run mode and immediately evaluate physical control."""
-        self.coordinator.dry_run = False
+        self.coordinator.set_dry_run_persisted(False)
         self.coordinator.simulated_boiler_on = False
         self.coordinator.simulated_boiler_last_changed = None
         self.coordinator.last_boiler_on_time = None
@@ -171,6 +182,58 @@ class ZoneThermDryRunSwitch(
         self.coordinator._prev_boiler_on = None
         self.coordinator.simulated_valves.clear()
         self.coordinator.simulated_hour = None
+        self.async_write_ha_state()
+        await self.coordinator.async_refresh()
+
+
+class ZoneThermHeatingSeasonSwitch(
+    CoordinatorEntity[ZoneThermCoordinator], SwitchEntity, RestoreEntity
+):
+    """Built-in heating season toggle (ON = winter heating, OFF = summer)."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "heating_season"
+    _attr_icon = "mdi:snowflake"
+
+    def __init__(
+        self,
+        coordinator: ZoneThermCoordinator,
+        entry: ZoneThermConfigEntry,
+    ) -> None:
+        """Initialize built-in heating season switch."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_heating_season"
+        self.entity_id = ENTITY_HEATING_SEASON
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name="ZoneTherm",
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Restore previous built-in heating season state (defaults ON)."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is not None:
+            if last_state.state == STATE_OFF:
+                self.coordinator.builtin_season_on = False
+            elif last_state.state == STATE_ON:
+                self.coordinator.builtin_season_on = True
+            await self.coordinator.async_request_refresh()
+
+    @property
+    def is_on(self) -> bool:
+        """Return True when heating season is active."""
+        return self.coordinator.builtin_season_on
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable heating season (winter mode)."""
+        self.coordinator.builtin_season_on = True
+        self.async_write_ha_state()
+        await self.coordinator.async_refresh()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable heating season (summer mode)."""
+        self.coordinator.builtin_season_on = False
         self.async_write_ha_state()
         await self.coordinator.async_refresh()
 
