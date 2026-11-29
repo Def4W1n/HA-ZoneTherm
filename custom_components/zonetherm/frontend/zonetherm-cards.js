@@ -6746,12 +6746,11 @@ if (!customElements.get("heating-schedule-card")) {
   customElements.define("heating-schedule-card", HeatingScheduleCard);
 }
 
-window.customCards = (window.customCards || []).filter(
-  (card) =>
-    card.type !== "heating-pill-card" && card.type !== "heating-header-card"
-);
+// Keep Home Assistant's existing window.customCards array reference intact
+// because HA's frontend module captures `const customCards = window.customCards`.
+window.customCards = window.customCards || [];
 const registerCardMeta = (type, name, description) => {
-  if (!window.customCards.some((card) => card.type === type)) {
+  if (!window.customCards.some((card) => card && card.type === type)) {
     window.customCards.push({ type, name, description, preview: true });
   }
 };

@@ -1038,7 +1038,22 @@ async def test_frontend_registration_storage_and_yaml_modes(
     matching = [item for item in items if item.get("url") == LOVELACE_RESOURCE_URL]
     assert len(matching) == 1
     assert matching[0]["type"] == "module"
-    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.0"
+    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.1"
+
+    from pathlib import Path
+
+    js_source = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "zonetherm"
+        / "frontend"
+        / "zonetherm-cards.js"
+    ).read_text(encoding="utf-8")
+    tail = js_source[js_source.rfind("window.customCards =") :]
+    assert "window.customCards = window.customCards || [];" in tail
+    assert ".filter(" not in tail
+    assert '"zonetherm-overview-card"' in tail
+    assert '"heating-schedule-card"' in tail
 
     await async_register_frontend(hass)
     items_after = lovelace_data.resources.async_items()
