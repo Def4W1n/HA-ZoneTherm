@@ -74,7 +74,7 @@ import voluptuous as vol
 _LOGGER = logging.getLogger(__name__)
 
 FRONTEND_SCRIPT_URL = "/zonetherm/zonetherm-cards.js"
-FRONTEND_VERSION = "0.34.1"
+FRONTEND_VERSION = "0.34.2"
 LOVELACE_RESOURCE_URL = f"{FRONTEND_SCRIPT_URL}?v={FRONTEND_VERSION}"
 
 
@@ -118,7 +118,7 @@ def _build_room_card_config(
     )
 
     card: dict[str, Any] = {
-        "type": "custom:heating-pill-card",
+        "type": "custom:zonetherm-pill-card",
         "zone_id": zone_id,
         "room_name": zone.get(CONF_ZONE_NAME, zone_id),
         "icon": zone.get(CONF_ICON) or DEFAULT_ROOM_ICON,
@@ -223,7 +223,7 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     title = "Vytápění" if lang.startswith("cs") else "Heating"
 
     header_config: dict[str, Any] = {
-        "type": "custom:heating-header-card",
+        "type": "custom:zonetherm-header-card",
         "title": title,
         "dry_run_entity": "switch.zonetherm_dry_run",
         "rooms_threshold_entity": "number.zonetherm_rooms_threshold",

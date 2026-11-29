@@ -852,6 +852,7 @@ class HeatingPillCardEditor extends HTMLElement {
         if (!picked) return;
         const { type: _omit, ...roomFields } = picked.card;
         this._config = {
+          type: this._config?.type || "custom:zonetherm-pill-card",
           ...roomFields,
           ...(this._config?.popup_hash ? { popup_hash: this._config.popup_hash } : {}),
         };
@@ -878,7 +879,11 @@ class HeatingPillCardEditor extends HTMLElement {
         PILL_EDITOR_LABELS[schema.name] || schema.name;
       this._form.addEventListener("value-changed", (ev) => {
         ev.stopPropagation();
-        this._config = { ...ev.detail.value };
+        this._config = {
+          type: "custom:zonetherm-pill-card",
+          ...(this._config || {}),
+          ...(ev.detail.value || {}),
+        };
         this.dispatchEvent(
           new CustomEvent("config-changed", {
             detail: { config: this._config },
@@ -918,7 +923,7 @@ class HeatingPillCard extends HTMLElement {
   }
 
   static getConfigElement() {
-    return document.createElement("heating-pill-card-editor");
+    return document.createElement("zonetherm-pill-card-editor");
   }
 
   static getStubConfig(hass) {
@@ -2260,7 +2265,11 @@ class HeatingHeaderCardEditor extends HTMLElement {
         HEADER_EDITOR_LABELS[schema.name] || schema.name;
       this._form.addEventListener("value-changed", (ev) => {
         ev.stopPropagation();
-        this._config = { ...ev.detail.value };
+        this._config = {
+          type: "custom:zonetherm-header-card",
+          ...(this._config || {}),
+          ...(ev.detail.value || {}),
+        };
         this.dispatchEvent(
           new CustomEvent("config-changed", {
             detail: { config: this._config },
@@ -2286,7 +2295,7 @@ class HeatingHeaderCard extends HTMLElement {
   }
 
   static getConfigElement() {
-    return document.createElement("heating-header-card-editor");
+    return document.createElement("zonetherm-header-card-editor");
   }
 
   static getStubConfig(hass) {
@@ -2766,7 +2775,11 @@ class ZoneThermOverviewCardEditor extends HTMLElement {
   }
 
   _emitConfig(newConfig) {
-    const cleaned = { ...newConfig };
+    const cleaned = {
+      type: "custom:zonetherm-overview-card",
+      ...(this._config || {}),
+      ...(newConfig || {}),
+    };
     if (!cleaned.apartment_id) {
       delete cleaned.apartment_id;
     }
@@ -3036,7 +3049,7 @@ class ZoneThermOverviewCard extends HTMLElement {
         headerSection.appendChild(this._createHeading("mdi:fire", headerTitle));
       }
 
-      const headerCard = document.createElement("heating-header-card");
+      const headerCard = document.createElement("zonetherm-header-card");
       headerCard.setConfig({
         ...layout.header,
         title: headerTitle,
@@ -3091,7 +3104,7 @@ class ZoneThermOverviewCard extends HTMLElement {
         const stack = document.createElement("div");
         stack.className = "cards-stack";
         for (const room of grp.rooms) {
-          const pill = document.createElement("heating-pill-card");
+          const pill = document.createElement("zonetherm-pill-card");
           pill.setConfig(room.card);
           stack.appendChild(pill);
           this._childCards.push(pill);
@@ -6549,7 +6562,11 @@ class HeatingScheduleCardEditor extends HTMLElement {
     `;
     const input = this.shadowRoot.getElementById("title");
     input?.addEventListener("input", (ev) => {
-      const next = { ...this._config, title: ev.target.value };
+      const next = {
+        type: "custom:heating-schedule-card",
+        ...(this._config || {}),
+        title: ev.target.value,
+      };
       this._config = next;
       this.dispatchEvent(
         new CustomEvent("config-changed", {
@@ -6715,17 +6732,17 @@ class HeatingScheduleCard extends HTMLElement {
   }
 }
 
-if (!customElements.get("heating-pill-card-editor")) {
-  customElements.define("heating-pill-card-editor", HeatingPillCardEditor);
+if (!customElements.get("zonetherm-pill-card-editor")) {
+  customElements.define("zonetherm-pill-card-editor", HeatingPillCardEditor);
 }
-if (!customElements.get("heating-pill-card")) {
-  customElements.define("heating-pill-card", HeatingPillCard);
+if (!customElements.get("zonetherm-pill-card")) {
+  customElements.define("zonetherm-pill-card", HeatingPillCard);
 }
-if (!customElements.get("heating-header-card-editor")) {
-  customElements.define("heating-header-card-editor", HeatingHeaderCardEditor);
+if (!customElements.get("zonetherm-header-card-editor")) {
+  customElements.define("zonetherm-header-card-editor", HeatingHeaderCardEditor);
 }
-if (!customElements.get("heating-header-card")) {
-  customElements.define("heating-header-card", HeatingHeaderCard);
+if (!customElements.get("zonetherm-header-card")) {
+  customElements.define("zonetherm-header-card", HeatingHeaderCard);
 }
 if (!customElements.get("zonetherm-overview-card-editor")) {
   customElements.define(

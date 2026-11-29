@@ -1038,7 +1038,7 @@ async def test_frontend_registration_storage_and_yaml_modes(
     matching = [item for item in items if item.get("url") == LOVELACE_RESOURCE_URL]
     assert len(matching) == 1
     assert matching[0]["type"] == "module"
-    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.1"
+    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.2"
 
     from pathlib import Path
 
@@ -1054,6 +1054,10 @@ async def test_frontend_registration_storage_and_yaml_modes(
     assert ".filter(" not in tail
     assert '"zonetherm-overview-card"' in tail
     assert '"heating-schedule-card"' in tail
+    assert 'type: "custom:zonetherm-overview-card",' in js_source
+    assert 'type: "custom:zonetherm-header-card",' in js_source
+    assert 'type: "custom:zonetherm-pill-card",' in js_source
+    assert 'type: "custom:heating-schedule-card",' in js_source
 
     await async_register_frontend(hass)
     items_after = lovelace_data.resources.async_items()
@@ -1754,7 +1758,7 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
     assert apt_beta_layout["icon"] == "mdi:home-account"
     assert len(apt_beta_layout["rooms"]) == 1
     room1_card = apt_beta_layout["rooms"][0]["card"]
-    assert room1_card["type"] == "custom:heating-pill-card"
+    assert room1_card["type"] == "custom:zonetherm-pill-card"
     assert room1_card["room_name"] == "Obývací pokoj"
     assert room1_card["temp_control_mode"] == TEMP_CONTROL_APARTMENT
     assert room1_card["apartment_name"] == "Apt Beta"
