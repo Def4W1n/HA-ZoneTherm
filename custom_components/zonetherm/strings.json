@@ -1,0 +1,618 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ZoneTherm Global Setup",
+        "description": "Configure system entities, control cycle, ventilation, and boiler protection in the categories below.",
+        "sections": {
+          "system_entities": {
+            "name": "System Entities & Weather",
+            "data": {
+              "boiler_entity": "Boiler / Heating Switch",
+              "mode_entity": "Heating Mode Selector",
+              "season_entity": "Heating Season Toggle",
+              "weather_entity": "Weather Forecast Provider",
+              "outdoor_temp_entity": "Outdoor Temperature Sensor",
+              "schedule_mode": "Weekly Comfort/Eco Schedule Level"
+            },
+            "data_description": {
+              "boiler_entity": "Main switch or relay controlling the boiler or heat source.",
+              "mode_entity": "Optional input_select entity switching between Comfort and Eco modes.",
+              "season_entity": "Optional input_boolean enabling heating mode. When off, valves open to 100%.",
+              "weather_entity": "Weather entity (e.g., Met.no) used for overnight hourly temperature forecasts.",
+              "outdoor_temp_entity": "Optional fallback outdoor temperature sensor if weather forecast is unavailable.",
+              "schedule_mode": "House = one shared schedule; Apartment = choose per-apartment or per-room schedules; External = manage via your own Home Assistant entities per room."
+            }
+          },
+          "regulation_cycle": {
+            "name": "Control Cycle",
+            "data": {
+              "update_interval": "Control Cycle Interval (minutes)",
+              "auto_learn_enabled": "Auto-Learn Thermal Parameters"
+            },
+            "data_description": {
+              "update_interval": "How often ZoneTherm periodically re-evaluates temperatures and valves (default: 3 minutes).",
+              "auto_learn_enabled": "Automatically calibrates each room's thermal response coefficient and overnight heat loss rate from real heating/cooling cycles. Locks manual editing of these values while enabled."
+            }
+          },
+          "ventilation_defaults": {
+            "name": "Ventilation Behavior",
+            "data": {
+              "ventilation_temp_drop": "Ventilation Detection Drop (°C)",
+              "post_ventilation_delay": "Post-Ventilation Delay (minutes)"
+            },
+            "data_description": {
+              "ventilation_temp_drop": "Temperature drop in °C that triggers valve recalculation in Temperature Drop ventilation mode (default: 0.3 °C).",
+              "post_ventilation_delay": "Minutes to keep TRVs closed after closing a window so air temperature stabilizes before recalculating (0 = immediate, default: 3 minutes)."
+            }
+          },
+          "hardware_protection": {
+            "name": "Boiler Protection & Valve Maintenance",
+            "data": {
+              "min_boiler_run_minutes": "Minimum Boiler Run Time (minutes)",
+              "min_boiler_off_minutes": "Minimum Boiler Off Time (minutes)",
+              "min_total_valve_open": "Minimum Total Valve Opening During Boiler Run (%)",
+              "boiler_relay_mode": "Boiler Relay Mode",
+              "boiler_heartbeat_minutes": "Failsafe Keep-Alive Interval (minutes)",
+              "anti_seize_enabled": "Enable Off-Season Valve Anti-Seize Exercise",
+              "anti_freeze_enabled": "Enable Freeze Protection (Anti-Freeze, active even when season is off)",
+              "anti_freeze_temp": "Anti-Freeze Threshold Temperature (°C)"
+            },
+            "data_description": {
+              "min_boiler_run_minutes": "Prevents short-cycling by keeping the boiler running for at least this duration once started (0 = disabled).",
+              "min_boiler_off_minutes": "Enforces a cooldown pause after the boiler stops before it can start again (0 = disabled).",
+              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running (100% = equivalent of one fully open radiator, 0 = disabled).",
+              "boiler_relay_mode": "Choose standard on/off state commands or periodic failsafe keep-alive ON commands.",
+              "boiler_heartbeat_minutes": "How often to re-send the ON command to a failsafe/auto-off relay while heating is active.",
+              "anti_seize_enabled": "When heating season is off, exercises all TRV valves every Sunday at 10:00 (closes to 0% for 2 minutes, then returns to 100%).",
+              "anti_freeze_enabled": "Protects rooms from freezing even when heating season is off or Eco/Holiday/window states are active. Starts the boiler for any room below threshold and closes warm rooms while heating.",
+              "anti_freeze_temp": "Minimum safety temperature in °C before Anti-Freeze engages (+1.0 °C hysteresis to turn off, default: 7.0 °C)."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+            "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
+            "data": {
+              "mon": "Monday (Comfort times)",
+              "tue": "Tuesday (Comfort times)",
+              "wed": "Wednesday (Comfort times)",
+              "thu": "Thursday (Comfort times)",
+              "fri": "Friday (Comfort times)",
+              "sat": "Saturday (Comfort times)",
+              "sun": "Sunday (Comfort times)"
+            },
+            "data_description": {
+              "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
+              "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
+              "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
+            }
+          }
+        }
+      },
+      "apartments": {
+        "title": "Apartments / Containers",
+        "description": "Create apartment containers here (or leave Apartment Name blank to finish and add apartments later). Added so far: {apartments}",
+        "data": {
+          "add_another": "Add another apartment"
+        },
+        "data_description": {
+          "add_another": "Enable to add another apartment container before finishing setup."
+        },
+        "sections": {
+          "apartment_general": {
+            "name": "Apartment & Default Temperatures",
+            "data": {
+              "name": "Apartment Name",
+              "icon": "Apartment Icon",
+              "comfort_target": "Default Comfort Target Temperature",
+              "eco_target": "Default Eco Target Temperature"
+            },
+            "data_description": {
+              "name": "Display name of the apartment container (e.g., Main Apartment, Ground Floor).",
+              "icon": "Optional icon displayed on the apartment's target temperature entities.",
+              "comfort_target": "Initial Comfort temperature shared by rooms following this apartment.",
+              "eco_target": "Initial Eco / Away temperature shared by rooms following this apartment."
+            }
+          },
+          "apartment_schedule": {
+            "name": "Overnight Schedule",
+            "data": {
+              "night_start": "Night Lock Start Time",
+              "night_end": "Night Lock End Time",
+              "apartment_schedule_mode": "Apartment Comfort/Eco Schedule"
+            },
+            "data_description": {
+              "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
+              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
+              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule or each room has its own schedule."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+            "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
+            "data": {
+              "mon": "Monday (Comfort times)",
+              "tue": "Tuesday (Comfort times)",
+              "wed": "Wednesday (Comfort times)",
+              "thu": "Thursday (Comfort times)",
+              "fri": "Friday (Comfort times)",
+              "sat": "Saturday (Comfort times)",
+              "sun": "Sunday (Comfort times)"
+            },
+            "data_description": {
+              "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
+              "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
+              "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
+            }
+          }
+        }
+      },
+      "add_apartment": {
+        "title": "Add Apartment",
+        "description": "Create a dedicated apartment container with shared Comfort/Eco target temperatures and an away switch. You can then add rooms directly into it.",
+        "sections": {
+          "apartment_general": {
+            "name": "Apartment & Default Temperatures",
+            "data": {
+              "name": "Apartment Name",
+              "icon": "Apartment Icon",
+              "comfort_target": "Default Comfort Target Temperature",
+              "eco_target": "Default Eco Target Temperature"
+            },
+            "data_description": {
+              "name": "Display name of the apartment container (e.g., Ground Floor, Guest Suite).",
+              "icon": "Optional icon displayed on the apartment's target temperature entities.",
+              "comfort_target": "Initial Comfort temperature shared by rooms following this apartment.",
+              "eco_target": "Initial Eco / Away temperature shared by rooms following this apartment."
+            }
+          },
+          "apartment_schedule": {
+            "name": "Overnight Schedule",
+            "data": {
+              "night_start": "Night Lock Start Time",
+              "night_end": "Night Lock End Time",
+              "apartment_schedule_mode": "Apartment Comfort/Eco Schedule"
+            },
+            "data_description": {
+              "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
+              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
+              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule or each room has its own schedule."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+            "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
+            "data": {
+              "mon": "Monday (Comfort times)",
+              "tue": "Tuesday (Comfort times)",
+              "wed": "Wednesday (Comfort times)",
+              "thu": "Thursday (Comfort times)",
+              "fri": "Friday (Comfort times)",
+              "sat": "Saturday (Comfort times)",
+              "sun": "Sunday (Comfort times)"
+            },
+            "data_description": {
+              "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
+              "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
+              "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "duplicate_apartment_name": "An apartment with this name already exists.",
+      "invalid_schedule_format": "Invalid schedule time range (use HH:MM-HH:MM on 30-min steps, e.g., 06:00-08:30, 16:00-22:00)."
+    },
+    "abort": {
+      "already_configured": "This apartment or ZoneTherm hub is already configured."
+    }
+  },
+  "selector": {
+    "room_preset": {
+      "options": {
+        "living_room": "Living Room",
+        "kitchen": "Kitchen",
+        "bedroom": "Bedroom",
+        "bathroom": "Bathroom",
+        "kids_room": "Kids Room",
+        "office": "Office",
+        "hallway": "Hallway",
+        "dining_room": "Dining Room",
+        "guest_room": "Guest Room",
+        "basement": "Basement",
+        "attic": "Attic",
+        "utility_room": "Utility Room"
+      }
+    },
+    "temp_control_mode": {
+      "options": {
+        "apartment": "Follow this apartment",
+        "room": "Room built-in target entities",
+        "custom": "Custom external helpers / automations"
+      }
+    },
+    "ventilation_mode": {
+      "options": {
+        "temp_drop": "Recalculate valve on temperature drop",
+        "window_sensor": "Window sensors (close TRV & recalculate)",
+        "off": "Disabled"
+      }
+    },
+    "boiler_relay_mode": {
+      "options": {
+        "standard": "Standard Relay (send commands on state change)",
+        "failsafe": "Failsafe / Watchdog Relay (periodic keep-alive signal)"
+      }
+    },
+    "schedule_mode": {
+      "options": {
+        "house": "House (one shared weekly schedule)",
+        "apartment": "Apartment (per apartment or per room)",
+        "external": "Manage myself (external HA entities per room)"
+      }
+    },
+    "apartment_schedule_mode": {
+      "options": {
+        "apartment": "One shared schedule for this apartment",
+        "room": "Separate schedule for each room"
+      }
+    }
+  },
+  "config_subentries": {
+    "room": {
+      "entry_type": "Room",
+      "initiate_flow": {
+        "user": "Add room",
+        "reconfigure": "Configure room"
+      },
+      "step": {
+        "init": {
+          "title": "Zone Configuration ({apartment_name})",
+          "description": "Configure this room inside {apartment_name} and choose whether it follows the apartment's target temperatures.",
+          "sections": {
+            "room_hardware": {
+              "name": "Room & Hardware",
+              "data": {
+                "zone_name": "Zone Name",
+                "icon": "Zone Icon (Optional)",
+                "temp_entity": "Room Temperature Sensor",
+                "primary_valve": "Primary TRV Valve",
+                "battery_entity": "Primary TRV Battery (Optional)",
+                "secondary_valve": "Secondary TRV Valve (Optional)",
+                "battery_entity_2": "Secondary TRV Battery (Optional)",
+                "temp_control_mode": "Temperature Control Mode",
+                "external_schedule_entity": "External Comfort/Eco Schedule Entity (Optional)"
+              },
+              "data_description": {
+                "zone_name": "Pick a preset room name or type your own custom name.",
+                "icon": "Optional icon for this zone's entities (auto-selected from preset if left blank).",
+                "temp_entity": "Current ambient temperature sensor for this zone.",
+                "primary_valve": "Main radiator valve position entity (number).",
+                "battery_entity": "Optional battery sensor for the primary TRV valve (auto-detected if left blank).",
+                "secondary_valve": "Optional second radiator valve position entity for dual-radiator rooms.",
+                "battery_entity_2": "Optional battery sensor for the second TRV valve (auto-detected if left blank).",
+                "temp_control_mode": "Choose whether to follow this apartment's temperatures, use ZoneTherm built-in room entities, or link external helpers.",
+                "external_schedule_entity": "Unlocked in External mode: Home Assistant schedule, calendar, input_boolean, switch, or input_select entity (on/Comfort = Comfort, otherwise Eco)."
+              }
+            },
+            "thermal_night": {
+              "name": "Thermal Response & Night Lock",
+              "data": {
+                "heating_coefficient": "Heating Demand Factor",
+                "night_loss_rate": "Overnight Heat Loss Rate (°C/h)",
+                "night_lock_enabled": "Enable Night Silent Lock & Morning Pre-Warm",
+                "holiday_entity": "Away / Holiday Toggle (Optional)"
+              },
+              "data_description": {
+                "heating_coefficient": "Heating speed multiplier (0.3–3.0). Higher values open this valve wider relative to slower zones.",
+                "night_loss_rate": "Baseline hourly temperature drop overnight (0.01–1.0 °C/h) used for 07:00 morning pre-warm prediction.",
+                "night_lock_enabled": "When enabled, locks TRV motors between 21:00 and 07:00 after setting a predictive morning pre-warm position. Disable for living areas where overnight valve movement is acceptable.",
+                "holiday_entity": "Optional input_boolean forcing Eco temperature for this zone."
+              }
+            },
+            "ventilation_ui": {
+              "name": "Ventilation & Dashboard",
+              "data": {
+                "ventilation_mode": "Ventilation Detection Mode",
+                "window_sensors": "Window / Door Sensors (0 or more)",
+                "chart_url": "External Chart / Dashboard URL (Optional)"
+              },
+              "data_description": {
+                "ventilation_mode": "Choose whether ventilation unlocks and recalculates the valve on temperature drop, closes TRVs while window sensors are open and recalculates afterwards, or is disabled.",
+                "window_sensors": "Select 0 or more binary sensors (windows/doors) for this room. Active when Ventilation Detection Mode is set to Window sensors.",
+                "chart_url": "Optional URL (e.g., Grafana panel or dashboard link) embedded inside this room's popup card."
+              }
+            },
+            "weekly_schedule": {
+              "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+              "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
+              "data": {
+                "mon": "Monday (Comfort times)",
+                "tue": "Tuesday (Comfort times)",
+                "wed": "Wednesday (Comfort times)",
+                "thu": "Thursday (Comfort times)",
+                "fri": "Friday (Comfort times)",
+                "sat": "Saturday (Comfort times)",
+                "sun": "Sunday (Comfort times)"
+              },
+              "data_description": {
+                "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
+                "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+                "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+                "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+                "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+                "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
+                "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
+              }
+            }
+          }
+        },
+        "zone_room_temps": {
+          "title": "Built-in Room Target Temperatures",
+          "description": "Set initial Comfort and Eco target temperatures for this zone's built-in ZoneTherm entities.",
+          "data": {
+            "comfort_target": "Comfort Target Temperature",
+            "eco_target": "Eco Target Temperature"
+          },
+          "data_description": {
+            "comfort_target": "Initial Comfort target temperature for this room.",
+            "eco_target": "Initial Eco / Away target temperature for this room."
+          }
+        },
+        "zone_custom_temps": {
+          "title": "Custom Target Temperatures",
+          "description": "Link external input_number helpers for custom automations, or specify fixed fallback values.",
+          "data": {
+            "comfort_temp_entity": "Comfort Target Entity (Optional)",
+            "comfort_target": "Comfort Target Temperature",
+            "eco_temp_entity": "Eco Target Entity (Optional)",
+            "eco_target": "Eco Target Temperature"
+          },
+          "data_description": {
+            "comfort_temp_entity": "Optional input_number or number entity providing the Comfort setpoint.",
+            "comfort_target": "Target temperature entity (input_number) or fixed value for Comfort mode.",
+            "eco_temp_entity": "Optional input_number or number entity providing the Eco setpoint.",
+            "eco_target": "Target temperature entity (input_number) or fixed value for Eco / Away mode."
+          }
+        }
+      },
+      "error": {
+        "duplicate_zone_name": "A room with this name already exists in this apartment.",
+        "invalid_schedule_format": "Invalid schedule time range (use HH:MM-HH:MM on 30-min steps, e.g., 06:00-08:30, 16:00-22:00)."
+      },
+      "abort": {
+        "entry_not_loaded": "Apartment is not loaded.",
+        "reconfigure_successful": "Zone configuration updated."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "edit_apartment": {
+        "title": "Apartment Settings",
+        "description": "Update the apartment display name, icon, default Comfort/Eco temperatures, and night lock schedule.",
+        "sections": {
+          "apartment_general": {
+            "name": "Apartment & Default Temperatures",
+            "data": {
+              "name": "Apartment Name",
+              "icon": "Apartment Icon",
+              "comfort_target": "Default Comfort Target Temperature",
+              "eco_target": "Default Eco Target Temperature"
+            },
+            "data_description": {
+              "name": "Display name of the apartment container (e.g., Main Apartment, Ground Floor).",
+              "icon": "Optional icon displayed on the apartment's target temperature entities.",
+              "comfort_target": "Initial Comfort temperature shared by rooms following this apartment.",
+              "eco_target": "Initial Eco / Away temperature shared by rooms following this apartment."
+            }
+          },
+          "apartment_schedule": {
+            "name": "Overnight Schedule",
+            "data": {
+              "night_start": "Night Lock Start Time",
+              "night_end": "Night Lock End Time",
+              "apartment_schedule_mode": "Apartment Comfort/Eco Schedule"
+            },
+            "data_description": {
+              "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
+              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
+              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule or each room has its own schedule."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+            "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
+            "data": {
+              "mon": "Monday (Comfort times)",
+              "tue": "Tuesday (Comfort times)",
+              "wed": "Wednesday (Comfort times)",
+              "thu": "Thursday (Comfort times)",
+              "fri": "Friday (Comfort times)",
+              "sat": "Saturday (Comfort times)",
+              "sun": "Sunday (Comfort times)"
+            },
+            "data_description": {
+              "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
+              "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
+              "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
+            }
+          }
+        }
+      },
+      "global_settings": {
+        "title": "ZoneTherm Global Settings",
+        "description": "Configure system entities, control cycle, ventilation, and boiler protection in the categories below.",
+        "sections": {
+          "system_entities": {
+            "name": "System Entities & Weather",
+            "data": {
+              "boiler_entity": "Boiler / Heating Switch",
+              "mode_entity": "Heating Mode Selector",
+              "season_entity": "Heating Season Toggle",
+              "weather_entity": "Weather Forecast Provider",
+              "outdoor_temp_entity": "Outdoor Temperature Sensor",
+              "schedule_mode": "Weekly Comfort/Eco Schedule Level"
+            },
+            "data_description": {
+              "boiler_entity": "Main switch or relay controlling the boiler or heat source.",
+              "mode_entity": "Optional input_select entity switching between Comfort and Eco modes.",
+              "season_entity": "Optional input_boolean enabling heating mode. When off, valves open to 100%.",
+              "weather_entity": "Weather entity (e.g., Met.no) used for overnight hourly temperature forecasts.",
+              "outdoor_temp_entity": "Optional fallback outdoor temperature sensor if weather forecast is unavailable.",
+              "schedule_mode": "House = one shared schedule; Apartment = choose per-apartment or per-room schedules; External = manage via your own Home Assistant entities per room."
+            }
+          },
+          "regulation_cycle": {
+            "name": "Control Cycle",
+            "data": {
+              "update_interval": "Control Cycle Interval (minutes)",
+              "auto_learn_enabled": "Auto-Learn Thermal Parameters"
+            },
+            "data_description": {
+              "update_interval": "How often ZoneTherm periodically re-evaluates temperatures and valves (default: 3 minutes).",
+              "auto_learn_enabled": "Automatically calibrates each room's thermal response coefficient and overnight heat loss rate from real heating/cooling cycles. Locks manual editing of these values while enabled."
+            }
+          },
+          "ventilation_defaults": {
+            "name": "Ventilation Behavior",
+            "data": {
+              "ventilation_temp_drop": "Ventilation Detection Drop (°C)",
+              "post_ventilation_delay": "Post-Ventilation Delay (minutes)"
+            },
+            "data_description": {
+              "ventilation_temp_drop": "Temperature drop in °C that triggers valve recalculation in Temperature Drop ventilation mode (default: 0.3 °C).",
+              "post_ventilation_delay": "Minutes to keep TRVs closed after closing a window so air temperature stabilizes before recalculating (0 = immediate, default: 3 minutes)."
+            }
+          },
+          "hardware_protection": {
+            "name": "Boiler Protection & Valve Maintenance",
+            "data": {
+              "min_boiler_run_minutes": "Minimum Boiler Run Time (minutes)",
+              "min_boiler_off_minutes": "Minimum Boiler Off Time (minutes)",
+              "min_total_valve_open": "Minimum Total Valve Opening During Boiler Run (%)",
+              "boiler_relay_mode": "Boiler Relay Mode",
+              "boiler_heartbeat_minutes": "Failsafe Keep-Alive Interval (minutes)",
+              "anti_seize_enabled": "Enable Off-Season Valve Anti-Seize Exercise",
+              "anti_freeze_enabled": "Enable Freeze Protection (Anti-Freeze, active even when season is off)",
+              "anti_freeze_temp": "Anti-Freeze Threshold Temperature (°C)"
+            },
+            "data_description": {
+              "min_boiler_run_minutes": "Prevents short-cycling by keeping the boiler running for at least this duration once started (0 = disabled).",
+              "min_boiler_off_minutes": "Enforces a cooldown pause after the boiler stops before it can start again (0 = disabled).",
+              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running (100% = equivalent of one fully open radiator, 0 = disabled).",
+              "boiler_relay_mode": "Choose standard on/off state commands or periodic failsafe keep-alive ON commands.",
+              "boiler_heartbeat_minutes": "How often to re-send the ON command to a failsafe/auto-off relay while heating is active.",
+              "anti_seize_enabled": "When heating season is off, exercises all TRV valves every Sunday at 10:00 (closes to 0% for 2 minutes, then returns to 100%).",
+              "anti_freeze_enabled": "Protects rooms from freezing even when heating season is off or Eco/Holiday/window states are active. Starts the boiler for any room below threshold and closes warm rooms while heating.",
+              "anti_freeze_temp": "Minimum safety temperature in °C before Anti-Freeze engages (+1.0 °C hysteresis to turn off, default: 7.0 °C)."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Weekly Comfort/Eco Schedule (30-min intervals)",
+            "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
+            "data": {
+              "mon": "Monday (Comfort times)",
+              "tue": "Tuesday (Comfort times)",
+              "wed": "Wednesday (Comfort times)",
+              "thu": "Thursday (Comfort times)",
+              "fri": "Friday (Comfort times)",
+              "sat": "Saturday (Comfort times)",
+              "sun": "Sunday (Comfort times)"
+            },
+            "data_description": {
+              "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
+              "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
+              "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
+              "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "duplicate_apartment_name": "An apartment with this name already exists.",
+      "invalid_schedule_format": "Invalid schedule time range (use HH:MM-HH:MM on 30-min steps, e.g., 06:00-08:30, 16:00-22:00)."
+    }
+  },
+  "entity": {
+    "switch": {
+      "dry_run": {
+        "name": "Simulation Mode (Dry Run)"
+      },
+      "apartment_holiday": {
+        "name": "Holiday Mode"
+      },
+      "zone_holiday": {
+        "name": "Room Holiday Mode"
+      }
+    },
+    "number": {
+      "delta_on": {
+        "name": "Boiler Start Hysteresis"
+      },
+      "delta_off": {
+        "name": "Boiler Stop Hysteresis"
+      },
+      "rooms_threshold": {
+        "name": "Minimum Active Zones"
+      },
+      "apartment_comfort_temp": {
+        "name": "Comfort Target Temperature"
+      },
+      "apartment_eco_temp": {
+        "name": "Eco Target Temperature"
+      },
+      "zone_coefficient": {
+        "name": "Heating Demand Factor"
+      },
+      "zone_night_loss_rate": {
+        "name": "Night Heat Loss Rate"
+      },
+      "zone_comfort_temp": {
+        "name": "Comfort Target Temperature"
+      },
+      "zone_eco_temp": {
+        "name": "Eco Target Temperature"
+      }
+    },
+    "sensor": {
+      "virtual_valve": {
+        "name": "Virtual Valve Demand"
+      },
+      "predicted_morning_temp": {
+        "name": "Predicted Morning Temperature"
+      }
+    },
+    "binary_sensor": {
+      "zone_hungry": {
+        "name": "Heat Demand"
+      }
+    },
+    "button": {
+      "zone_boost": {
+        "name": "Boost (60 min)"
+      }
+    }
+  }
+}

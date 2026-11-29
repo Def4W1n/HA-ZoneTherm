@@ -1,0 +1,608 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Globální nastavení ZoneTherm",
+        "description": "Nakonfigurujte systémové entity, vyhodnocovací cyklus, větrání a ochranu kotle v níže uvedených kategoriích.",
+        "sections": {
+          "system_entities": {
+            "name": "Systémové entity a počasí",
+            "data": {
+              "boiler_entity": "Spínač kotle / zdroje tepla",
+              "mode_entity": "Přepínač režimu topení",
+              "season_entity": "Přepínač topné sezóny",
+              "weather_entity": "Entita předpovědi počasí",
+              "outdoor_temp_entity": "Senzor venkovní teploty",
+              "schedule_mode": "Úroveň týdenního kalendáře Comfort/Eco"
+            },
+            "data_description": {
+              "boiler_entity": "Hlavní spínač nebo relé ovládající kotel či zdroj tepla.",
+              "mode_entity": "Volitelný pomocník input_select přepínající mezi režimy Comfort a Eco.",
+              "season_entity": "Volitelný přepínač input_boolean pro topnou sezónu. Při vypnutí se ventily otevřou na 100 %.",
+              "weather_entity": "Entita počasí (např. Met.no) pro noční hodinovou předpověď venkovní teploty.",
+              "outdoor_temp_entity": "Volitelný záložní senzor venkovní teploty, pokud není předpověď dostupná.",
+              "schedule_mode": "Dům = jeden společný kalendář; Byt = vlastní rozvrh pro každý byt nebo místnosti; Řeším si sám = externí entity v místnostech nebo ruční přepínač."
+            }
+          },
+          "regulation_cycle": {
+            "name": "Cyklus vyhodnocení",
+            "data": {
+              "update_interval": "Interval vyhodnocování cyklu (minuty)",
+              "auto_learn_enabled": "Automatické učení tepelných parametrů"
+            },
+            "data_description": {
+              "update_interval": "Jak často ZoneTherm pravidelně kontroluje teploty a přepočítává ventily (výchozí: 3 minuty).",
+              "auto_learn_enabled": "Automaticky kalibruje náročnost vytápění a noční tepelnou ztrátu každé místnosti z reálných cyklů. Při zapnutí uzamkne jejich ruční úpravy."
+            }
+          },
+          "ventilation_defaults": {
+            "name": "Pravidla větrání",
+            "data": {
+              "ventilation_temp_drop": "Pokles teploty pro detekci větrání (°C)",
+              "post_ventilation_delay": "Prodleva po zavření okna (minuty)"
+            },
+            "data_description": {
+              "ventilation_temp_drop": "Prudký pokles teploty ve °C, při kterém se v režimu detekce poklesem teploty znovu přepočítá ventil (výchozí: 0,3 °C).",
+              "post_ventilation_delay": "Počet minut po zavření okna, po které zůstane ventil zavřený, než se vzduch ustálí (0 = ihned, výchozí: 3 minuty)."
+            }
+          },
+          "hardware_protection": {
+            "name": "Ochrana kotle a údržba ventilů",
+            "data": {
+              "min_boiler_run_minutes": "Minimální doba běhu kotle (minuty)",
+              "min_boiler_off_minutes": "Minimální pauza po vypnutí kotle (minuty)",
+              "min_total_valve_open": "Minimální součet otevření ventilů za chodu kotle (%)",
+              "boiler_relay_mode": "Režim relé kotle",
+              "boiler_heartbeat_minutes": "Interval obnovení failsafe signálu (minuty)",
+              "anti_seize_enabled": "Ochrana proti zatuhnutí ventilů mimo sezónu",
+              "anti_freeze_enabled": "Nezámrzná ochrana (Anti-Freeze, i mimo topnou sezónu)",
+              "anti_freeze_temp": "Teplota sepnutí nezámrzné ochrany (°C)"
+            },
+            "data_description": {
+              "min_boiler_run_minutes": "Zabraňuje cyklování tím, že udrží kotel zapnutý alespoň po tuto dobu od startu (0 = vypnuto).",
+              "min_boiler_off_minutes": "Vynutí ochrannou pauzu po vypnutí kotle před dalším startem (0 = vypnuto).",
+              "min_total_valve_open": "Zajišťuje minimální průtok topnou soustavou tím, že během běhu kotle udrží součet otevření všech radiátorů alespoň na této hodnotě (100 % = jeden plně otevřený radiátor, 0 = vypnuto).",
+              "boiler_relay_mode": "Zvolte standardní relé (příkazy při změně) nebo watchdog relé s pravidelným obnovováním signálu.",
+              "boiler_heartbeat_minutes": "Jak často znovu odeslat příkaz ZAPNUTO na relé s auto-off pojistkou během topení.",
+              "anti_seize_enabled": "Mimo topnou sezónu každou neděli v 10:00 procvičí všechny TRV ventily (zavře na 0 % na 2 minuty a vrátí zpět na 100 %).",
+              "anti_freeze_enabled": "Chrání místnosti před zamrznutím i při vypnuté topné sezóně nebo otevřeném okně. Při poklesu pod nastavenou teplotu spustí kotel a teplé místnosti přivře.",
+              "anti_freeze_temp": "Minimální bezpečnostní teplota ve °C pro sepnutí nezámrzné ochrany (vypne po ohřátí o +1,0 °C, výchozí: 7,0 °C)."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Týdenní kalendář Comfort/Eco (krok 30 min)",
+            "description": "Tip: Tento týdenní rozvrh si můžete kdykoli pohodlně naklikat a přetáhnout přímo přes dashboard kartu ZoneTherm (v Ovládacím centru, detailu místnosti nebo na kartě ZoneTherm Weekly Schedule).",
+            "data": {
+              "mon": "Pondělí (časy Comfort)",
+              "tue": "Úterý (časy Comfort)",
+              "wed": "Středa (časy Comfort)",
+              "thu": "Čtvrtek (časy Comfort)",
+              "fri": "Pátek (časy Comfort)",
+              "sat": "Sobota (časy Comfort)",
+              "sun": "Neděle (časy Comfort)"
+            },
+            "data_description": {
+              "mon": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00). Mimo vybrané časy běží Eco.",
+              "tue": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "wed": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "thu": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "fri": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "sat": "Rozsahy Comfort po 30 minutách (např. 07:30-22:30).",
+              "sun": "Rozsahy Comfort po 30 minutách (např. 07:30-22:00)."
+            }
+          }
+        }
+      },
+      "apartments": {
+        "title": "Byty / kontejnery",
+        "description": "Založte zde jednotlivé byty (pro dokončení ponechte název prázdný, byty lze přidat kdykoli později přes Přidat položku). Dosud přidáno: {apartments}",
+        "data": {
+          "add_another": "Přidat další byt"
+        },
+        "data_description": {
+          "add_another": "Zaškrtněte pro přidání dalšího bytu před dokončením instalace."
+        },
+        "sections": {
+          "apartment_general": {
+            "name": "Byt a výchozí teploty",
+            "data": {
+              "name": "Název bytu",
+              "icon": "Ikona bytu",
+              "comfort_target": "Výchozí Comfort teplota",
+              "eco_target": "Výchozí Eco teplota"
+            },
+            "data_description": {
+              "name": "Zobrazovaný název bytu / patra (např. Horní patro, Hlavní byt).",
+              "icon": "Volitelná ikona zobrazená u entit bytu.",
+              "comfort_target": "Výchozí komfortní teplota sdílená místnostmi řízenými podle tohoto bytu.",
+              "eco_target": "Výchozí úsporná / Eco teplota sdílená místnostmi řízenými podle tohoto bytu."
+            }
+          },
+          "apartment_schedule": {
+            "name": "Noční časové okno",
+            "data": {
+              "night_start": "Začátek nočního klidu",
+              "night_end": "Konec nočního klidu",
+              "apartment_schedule_mode": "Kalendář Comfort/Eco v bytě"
+            },
+            "data_description": {
+              "night_start": "Čas, od kdy se v tomto bytě aktivuje ranní předehřev a noční zámek TRV hlavic.",
+              "night_end": "Čas, kdy v tomto bytě noční zámek skončí a obnoví se běžné denní řízení.",
+              "apartment_schedule_mode": "Zvolte, zda mají všechny místnosti v tomto bytě společný kalendář bytu, nebo má každá místnost svůj."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Týdenní kalendář Comfort/Eco (krok 30 min)",
+            "description": "Tip: Tento týdenní rozvrh si můžete kdykoli pohodlně naklikat a přetáhnout přímo přes dashboard kartu ZoneTherm (v Ovládacím centru, detailu místnosti nebo na kartě ZoneTherm Weekly Schedule).",
+            "data": {
+              "mon": "Pondělí (časy Comfort)",
+              "tue": "Úterý (časy Comfort)",
+              "wed": "Středa (časy Comfort)",
+              "thu": "Čtvrtek (časy Comfort)",
+              "fri": "Pátek (časy Comfort)",
+              "sat": "Sobota (časy Comfort)",
+              "sun": "Neděle (časy Comfort)"
+            },
+            "data_description": {
+              "mon": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00). Mimo vybrané časy běží Eco.",
+              "tue": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "wed": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "thu": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "fri": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "sat": "Rozsahy Comfort po 30 minutách (např. 07:30-22:30).",
+              "sun": "Rozsahy Comfort po 30 minutách (např. 07:30-22:00)."
+            }
+          }
+        }
+      },
+      "add_apartment": {
+        "title": "Přidat byt",
+        "description": "Vytvoří samostatnou položku bytu se sdílenou Comfort/Eco teplotou a přepínačem dovolené. Poté do něj můžete přidávat místnosti.",
+        "sections": {
+          "apartment_general": {
+            "name": "Byt a výchozí teploty",
+            "data": {
+              "name": "Název bytu",
+              "icon": "Ikona bytu",
+              "comfort_target": "Výchozí Comfort teplota",
+              "eco_target": "Výchozí Eco teplota"
+            },
+            "data_description": {
+              "name": "Zobrazovaný název bytu / patra (např. Přízemí, Pokoj pro hosty).",
+              "icon": "Volitelná ikona zobrazená u entit bytu.",
+              "comfort_target": "Výchozí komfortní teplota sdílená místnostmi řízenými podle tohoto bytu.",
+              "eco_target": "Výchozí úsporná / Eco teplota sdílená místnostmi řízenými podle tohoto bytu."
+            }
+          },
+          "apartment_schedule": {
+            "name": "Noční časové okno",
+            "data": {
+              "night_start": "Začátek nočního klidu",
+              "night_end": "Konec nočního klidu",
+              "apartment_schedule_mode": "Kalendář Comfort/Eco v bytě"
+            },
+            "data_description": {
+              "night_start": "Čas, od kdy se v tomto bytě aktivuje ranní předehřev a noční zámek TRV hlavic.",
+              "night_end": "Čas, kdy v tomto bytě noční zámek skončí a obnoví se běžné denní řízení.",
+              "apartment_schedule_mode": "Zvolte, zda mají všechny místnosti v tomto bytě společný kalendář bytu, nebo má každá místnost svůj."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Týdenní kalendář Comfort/Eco (krok 30 min)",
+            "description": "Tip: Tento týdenní rozvrh si můžete kdykoli pohodlně naklikat a přetáhnout přímo přes dashboard kartu ZoneTherm (v Ovládacím centru, detailu místnosti nebo na kartě ZoneTherm Weekly Schedule).",
+            "data": {
+              "mon": "Pondělí (časy Comfort)",
+              "tue": "Úterý (časy Comfort)",
+              "wed": "Středa (časy Comfort)",
+              "thu": "Čtvrtek (časy Comfort)",
+              "fri": "Pátek (časy Comfort)",
+              "sat": "Sobota (časy Comfort)",
+              "sun": "Neděle (časy Comfort)"
+            },
+            "data_description": {
+              "mon": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00). Mimo vybrané časy běží Eco.",
+              "tue": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "wed": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "thu": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "fri": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "sat": "Rozsahy Comfort po 30 minutách (např. 07:30-22:30).",
+              "sun": "Rozsahy Comfort po 30 minutách (např. 07:30-22:00)."
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "duplicate_apartment_name": "Byt s tímto názvem již existuje.",
+      "invalid_schedule_format": "Neplatný formát času (použijte např. 06:00-08:30, 16:00-22:00 v krocích po 30 min)."
+    },
+    "abort": {
+      "already_configured": "Tento byt nebo hlavní položka ZoneTherm je již nakonfigurována."
+    }
+  },
+  "selector": {
+    "room_preset": {
+      "options": {
+        "living_room": "Obývací pokoj",
+        "kitchen": "Kuchyně",
+        "bedroom": "Ložnice",
+        "bathroom": "Koupelna",
+        "kids_room": "Dětský pokoj",
+        "office": "Pracovna",
+        "hallway": "Chodba",
+        "dining_room": "Jídelna",
+        "guest_room": "Pokoj pro hosty",
+        "basement": "Sklep",
+        "attic": "Podkroví",
+        "utility_room": "Technická místnost"
+      }
+    },
+    "temp_control_mode": {
+      "options": {
+        "apartment": "Řídit podle tohoto bytu",
+        "room": "Vlastní vestavěné entity místnosti",
+        "custom": "Vlastní externí pomocníci / automatizace"
+      }
+    },
+    "ventilation_mode": {
+      "options": {
+        "temp_drop": "Přepočítat ventil při poklesu teploty",
+        "window_sensor": "Okenní senzory (zavřít hlavici a po dovětrání přepočítat)",
+        "off": "Vypnuto"
+      }
+    },
+    "boiler_relay_mode": {
+      "options": {
+        "standard": "Standardní relé (příkazy jen při změně stavu)",
+        "failsafe": "Failsafe / Watchdog relé (pravidelné obnovování signálu)"
+      }
+    },
+    "schedule_mode": {
+      "options": {
+        "house": "Dům (jeden společný týdenní kalendář)",
+        "apartment": "Byt (samostatně pro byty nebo místnosti)",
+        "external": "Řeším si sám (externí entity HA u místností)"
+      }
+    },
+    "apartment_schedule_mode": {
+      "options": {
+        "apartment": "Jeden společný kalendář pro celý byt",
+        "room": "Vlastní kalendář pro každou místnost"
+      }
+    }
+  },
+  "config_subentries": {
+    "room": {
+      "entry_type": "Místnost",
+      "initiate_flow": {
+        "user": "Přidat místnost",
+        "reconfigure": "Upravit místnost"
+      },
+      "step": {
+        "init": {
+          "title": "Konfigurace místnosti ({apartment_name})",
+          "description": "Nastavte místnost v bytě {apartment_name} a vyberte, zda se má řídit teplotou bytu.",
+          "sections": {
+            "room_hardware": {
+              "name": "Místnost a hardware",
+              "data": {
+                "zone_name": "Název zóny",
+                "icon": "Ikona místnosti (volitelné)",
+                "temp_entity": "Senzor teploty místnosti",
+                "primary_valve": "Primární TRV ventil",
+                "battery_entity": "Baterie primární hlavice (volitelné)",
+                "secondary_valve": "Sekundární TRV ventil (volitelné)",
+                "battery_entity_2": "Baterie sekundární hlavice (volitelné)",
+                "temp_control_mode": "Režim řízení teploty",
+                "external_schedule_entity": "Externí kalendář / rozvrh Comfort/Eco (volitelné)"
+              },
+              "data_description": {
+                "zone_name": "Vyberte předvolbu názvu místnosti nebo zadejte vlastní název.",
+                "icon": "Volitelná ikona entit místnosti (při nevyplnění se použije ikona předvolby).",
+                "temp_entity": "Senzor aktuální teploty v této místnosti.",
+                "primary_valve": "Hlavní entita polohy termostatické hlavice (number).",
+                "battery_entity": "Volitelný senzor baterie hlavní TRV hlavice (při nevyplnění se zkusí najít automaticky).",
+                "secondary_valve": "Volitelná druhá TRV hlavice pro místnosti se dvěma radiátory.",
+                "battery_entity_2": "Volitelný senzor baterie druhé TRV hlavice (při nevyplnění se zkusí najít automaticky).",
+                "temp_control_mode": "Zvolte, zda se místnost řídí teplotou bytu, vestavěnými entitami místnosti nebo externími pomocníky.",
+                "external_schedule_entity": "Odemčeno v režimu Řeším si sám: entita schedule, calendar, input_boolean, switch nebo input_select (on/Comfort = Comfort, jinak Eco)."
+              }
+            },
+            "thermal_night": {
+              "name": "Tepelná odezva a noční zámek",
+              "data": {
+                "heating_coefficient": "Náročnost vytápění",
+                "night_loss_rate": "Noční tepelná ztráta (°C/h)",
+                "night_lock_enabled": "Povolit noční tichý zámek a ranní předehřev",
+                "holiday_entity": "Přepínač dovolené / nepřítomnosti (volitelné)"
+              },
+              "data_description": {
+                "heating_coefficient": "Násobitel rychlosti vytápění (0,3–3,0). Vyšší hodnota otevírá ventil více než v pomalejších zónách.",
+                "night_loss_rate": "Odhadovaný hodinový pokles teploty přes noc (0,01–1,0 °C/h) pro výpočet ranního předehřevu.",
+                "night_lock_enabled": "Při zapnutí zamkne v nočním okně motory TRV hlavic po nastavení prediktivní ranní polohy. Vypněte pro obývací prostory, kde pohyb ventilů v noci nevadí.",
+                "holiday_entity": "Volitelný pomocník input_boolean vynucující Eco teplotu jen pro tuto místnost."
+              }
+            },
+            "ventilation_ui": {
+              "name": "Větrání a zobrazení",
+              "data": {
+                "ventilation_mode": "Režim větrání",
+                "window_sensors": "Okenní / dveřní senzory (0 až X)",
+                "chart_url": "Externí odkaz / URL grafu (volitelné)"
+              },
+              "data_description": {
+                "ventilation_mode": "Vyberte chování při větrání: přepočítat ventil při poklesu teploty, zavřít hlavici při otevření oken a po zavření přepočítat, nebo větrání vypnout.",
+                "window_sensors": "Přidejte libovolný počet binárních senzorů oken/dveří (0 až X). Aktivní při zvoleném režimu Okenní senzory.",
+                "chart_url": "Volitelná URL adresa (např. Grafana panel nebo vlastní dashboard), která se vloží do vyskakovacího okna místnosti."
+              }
+            },
+            "weekly_schedule": {
+              "name": "Týdenní kalendář Comfort/Eco (krok 30 min)",
+              "description": "Tip: Tento týdenní rozvrh si můžete kdykoli pohodlně naklikat a přetáhnout přímo přes dashboard kartu ZoneTherm (v Ovládacím centru, detailu místnosti nebo na kartě ZoneTherm Weekly Schedule).",
+              "data": {
+                "mon": "Pondělí (časy Comfort)",
+                "tue": "Úterý (časy Comfort)",
+                "wed": "Středa (časy Comfort)",
+                "thu": "Čtvrtek (časy Comfort)",
+                "fri": "Pátek (časy Comfort)",
+                "sat": "Sobota (časy Comfort)",
+                "sun": "Neděle (časy Comfort)"
+              },
+              "data_description": {
+                "mon": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00). Mimo vybrané časy běží Eco.",
+                "tue": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+                "wed": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+                "thu": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+                "fri": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+                "sat": "Rozsahy Comfort po 30 minutách (např. 07:30-22:30).",
+                "sun": "Rozsahy Comfort po 30 minutách (např. 07:30-22:00)."
+              }
+            }
+          }
+        },
+        "zone_room_temps": {
+          "title": "Vestavěné teploty místnosti",
+          "description": "Nastavte výchozí Comfort a Eco teplotu pro vestavěné entity této místnosti.",
+          "data": {
+            "comfort_target": "Komfortní cílová teplota",
+            "eco_target": "Úsporná (Eco) cílová teplota"
+          }
+        },
+        "zone_custom_temps": {
+          "title": "Vlastní cílové teploty",
+          "description": "Vyberte externí pomocníky input_number nebo zadejte pevné hodnoty.",
+          "data": {
+            "comfort_temp_entity": "Entita komfortní teploty (volitelné)",
+            "comfort_target": "Komfortní cílová teplota",
+            "eco_temp_entity": "Entita úsporné teploty (volitelné)",
+            "eco_target": "Úsporná (Eco) cílová teplota"
+          }
+        }
+      },
+      "error": {
+        "duplicate_zone_name": "Místnost s tímto názvem v tomto bytě již existuje.",
+        "invalid_schedule_format": "Neplatný formát času (použijte např. 06:00-08:30, 16:00-22:00 v krocích po 30 min)."
+      },
+      "abort": {
+        "entry_not_loaded": "Položka bytu není načtena.",
+        "reconfigure_successful": "Konfigurace zóny aktualizována."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "edit_apartment": {
+        "title": "Nastavení bytu",
+        "description": "Upravte název bytu, ikonu, výchozí Comfort/Eco teploty a rozvrh nočního klidu.",
+        "sections": {
+          "apartment_general": {
+            "name": "Byt a výchozí teploty",
+            "data": {
+              "name": "Název bytu",
+              "icon": "Ikona bytu",
+              "comfort_target": "Výchozí Comfort teplota",
+              "eco_target": "Výchozí Eco teplota"
+            },
+            "data_description": {
+              "name": "Zobrazovaný název bytu / patra (např. Horní patro, Hlavní byt).",
+              "icon": "Volitelná ikona zobrazená u entit bytu.",
+              "comfort_target": "Výchozí komfortní teplota sdílená místnostmi řízenými podle tohoto bytu.",
+              "eco_target": "Výchozí úsporná / Eco teplota sdílená místnostmi řízenými podle tohoto bytu."
+            }
+          },
+          "apartment_schedule": {
+            "name": "Noční časové okno",
+            "data": {
+              "night_start": "Začátek nočního klidu",
+              "night_end": "Konec nočního klidu",
+              "apartment_schedule_mode": "Kalendář Comfort/Eco v bytě"
+            },
+            "data_description": {
+              "night_start": "Čas, od kdy se v tomto bytě aktivuje ranní předehřev a noční zámek TRV hlavic.",
+              "night_end": "Čas, kdy v tomto bytě noční zámek skončí a obnoví se běžné denní řízení.",
+              "apartment_schedule_mode": "Zvolte, zda mají všechny místnosti v tomto bytě společný kalendář bytu, nebo má každá místnost svůj."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Týdenní kalendář Comfort/Eco (krok 30 min)",
+            "description": "Tip: Tento týdenní rozvrh si můžete kdykoli pohodlně naklikat a přetáhnout přímo přes dashboard kartu ZoneTherm (v Ovládacím centru, detailu místnosti nebo na kartě ZoneTherm Weekly Schedule).",
+            "data": {
+              "mon": "Pondělí (časy Comfort)",
+              "tue": "Úterý (časy Comfort)",
+              "wed": "Středa (časy Comfort)",
+              "thu": "Čtvrtek (časy Comfort)",
+              "fri": "Pátek (časy Comfort)",
+              "sat": "Sobota (časy Comfort)",
+              "sun": "Neděle (časy Comfort)"
+            },
+            "data_description": {
+              "mon": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00). Mimo vybrané časy běží Eco.",
+              "tue": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "wed": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "thu": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "fri": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "sat": "Rozsahy Comfort po 30 minutách (např. 07:30-22:30).",
+              "sun": "Rozsahy Comfort po 30 minutách (např. 07:30-22:00)."
+            }
+          }
+        }
+      },
+      "global_settings": {
+        "title": "Globální nastavení ZoneTherm",
+        "description": "Upravte systémové entity, vyhodnocovací cyklus, pravidla větrání a ochranu kotle v níže uvedených kategoriích.",
+        "sections": {
+          "system_entities": {
+            "name": "Systémové entity a počasí",
+            "data": {
+              "boiler_entity": "Spínač kotle / zdroje tepla",
+              "mode_entity": "Přepínač režimu topení",
+              "season_entity": "Přepínač topné sezóny",
+              "weather_entity": "Entita předpovědi počasí",
+              "outdoor_temp_entity": "Senzor venkovní teploty",
+              "schedule_mode": "Úroveň týdenního kalendáře Comfort/Eco"
+            },
+            "data_description": {
+              "boiler_entity": "Hlavní spínač nebo relé ovládající kotel či zdroj tepla.",
+              "mode_entity": "Volitelný pomocník input_select přepínající mezi režimy Comfort a Eco.",
+              "season_entity": "Volitelný přepínač input_boolean pro topnou sezónu. Při vypnutí se ventily otevřou na 100 %.",
+              "weather_entity": "Entita počasí (např. Met.no) pro noční hodinovou předpověď venkovní teploty.",
+              "outdoor_temp_entity": "Volitelný záložní senzor venkovní teploty, pokud není předpověď dostupná.",
+              "schedule_mode": "Dům = jeden společný kalendář; Byt = vlastní rozvrh pro každý byt nebo místnosti; Řeším si sám = externí entity v místnostech nebo ruční přepínač."
+            }
+          },
+          "regulation_cycle": {
+            "name": "Cyklus vyhodnocení",
+            "data": {
+              "update_interval": "Interval vyhodnocování cyklu (minuty)",
+              "auto_learn_enabled": "Automatické učení tepelných parametrů"
+            },
+            "data_description": {
+              "update_interval": "Jak často ZoneTherm pravidelně kontroluje teploty a přepočítává ventily (výchozí: 3 minuty).",
+              "auto_learn_enabled": "Automaticky kalibruje náročnost vytápění a noční tepelnou ztrátu každé místnosti z reálných cyklů. Při zapnutí uzamkne jejich ruční úpravy."
+            }
+          },
+          "ventilation_defaults": {
+            "name": "Pravidla větrání",
+            "data": {
+              "ventilation_temp_drop": "Pokles teploty pro detekci větrání (°C)",
+              "post_ventilation_delay": "Prodleva po zavření okna (minuty)"
+            },
+            "data_description": {
+              "ventilation_temp_drop": "Prudký pokles teploty ve °C, při kterém se v režimu detekce poklesem teploty znovu přepočítá ventil (výchozí: 0,3 °C).",
+              "post_ventilation_delay": "Počet minut po zavření okna, po které zůstane ventil zavřený, než se vzduch ustálí (0 = ihned, výchozí: 3 minuty)."
+            }
+          },
+          "hardware_protection": {
+            "name": "Ochrana kotle a údržba ventilů",
+            "data": {
+              "min_boiler_run_minutes": "Minimální doba běhu kotle (minuty)",
+              "min_boiler_off_minutes": "Minimální pauza po vypnutí kotle (minuty)",
+              "min_total_valve_open": "Minimální součet otevření ventilů za chodu kotle (%)",
+              "boiler_relay_mode": "Režim relé kotle",
+              "boiler_heartbeat_minutes": "Interval obnovení failsafe signálu (minuty)",
+              "anti_seize_enabled": "Ochrana proti zatuhnutí ventilů mimo sezónu",
+              "anti_freeze_enabled": "Nezámrzná ochrana (Anti-Freeze, i mimo topnou sezónu)",
+              "anti_freeze_temp": "Teplota sepnutí nezámrzné ochrany (°C)"
+            },
+            "data_description": {
+              "min_boiler_run_minutes": "Zabraňuje cyklování tím, že udrží kotel zapnutý alespoň po tuto dobu od startu (0 = vypnuto).",
+              "min_boiler_off_minutes": "Vynutí ochrannou pauzu po vypnutí kotle před dalším startem (0 = vypnuto).",
+              "min_total_valve_open": "Zajišťuje minimální průtok topnou soustavou tím, že během běhu kotle udrží součet otevření všech radiátorů alespoň na této hodnotě (100 % = jeden plně otevřený radiátor, 0 = vypnuto).",
+              "boiler_relay_mode": "Zvolte standardní relé (příkazy při změně) nebo watchdog relé s pravidelným obnovováním signálu.",
+              "boiler_heartbeat_minutes": "Jak často znovu odeslat příkaz ZAPNUTO na relé s auto-off pojistkou během topení.",
+              "anti_seize_enabled": "Mimo topnou sezónu každou neděli v 10:00 procvičí všechny TRV ventily (zavře na 0 % na 2 minuty a vrátí zpět na 100 %).",
+              "anti_freeze_enabled": "Chrání místnosti před zamrznutím i při vypnuté topné sezóně nebo otevřeném okně. Při poklesu pod nastavenou teplotu spustí kotel a teplé místnosti přivře.",
+              "anti_freeze_temp": "Minimální bezpečnostní teplota ve °C pro sepnutí nezámrzné ochrany (vypne po ohřátí o +1,0 °C, výchozí: 7,0 °C)."
+            }
+          },
+          "weekly_schedule": {
+            "name": "Týdenní kalendář Comfort/Eco (krok 30 min)",
+            "description": "Tip: Tento týdenní rozvrh si můžete kdykoli pohodlně naklikat a přetáhnout přímo přes dashboard kartu ZoneTherm (v Ovládacím centru, detailu místnosti nebo na kartě ZoneTherm Weekly Schedule).",
+            "data": {
+              "mon": "Pondělí (časy Comfort)",
+              "tue": "Úterý (časy Comfort)",
+              "wed": "Středa (časy Comfort)",
+              "thu": "Čtvrtek (časy Comfort)",
+              "fri": "Pátek (časy Comfort)",
+              "sat": "Sobota (časy Comfort)",
+              "sun": "Neděle (časy Comfort)"
+            },
+            "data_description": {
+              "mon": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00). Mimo vybrané časy běží Eco.",
+              "tue": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "wed": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "thu": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "fri": "Rozsahy Comfort po 30 minutách (např. 06:00-08:30, 16:00-22:00).",
+              "sat": "Rozsahy Comfort po 30 minutách (např. 07:30-22:30).",
+              "sun": "Rozsahy Comfort po 30 minutách (např. 07:30-22:00)."
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "duplicate_apartment_name": "Byt s tímto názvem již existuje.",
+      "invalid_schedule_format": "Neplatný formát času (použijte např. 06:00-08:30, 16:00-22:00 v krocích po 30 min)."
+    }
+  },
+  "entity": {
+    "switch": {
+      "dry_run": {
+        "name": "Simulation Mode (Dry Run)"
+      },
+      "apartment_holiday": {
+        "name": "Režim dovolená"
+      },
+      "zone_holiday": {
+        "name": "Režim dovolená místnosti"
+      }
+    },
+    "number": {
+      "delta_on": {
+        "name": "Hystereze zapnutí kotle"
+      },
+      "delta_off": {
+        "name": "Hystereze vypnutí kotle"
+      },
+      "rooms_threshold": {
+        "name": "Minimální počet aktivních zón"
+      },
+      "apartment_comfort_temp": {
+        "name": "Komfortní cílová teplota"
+      },
+      "apartment_eco_temp": {
+        "name": "Úsporná (Eco) cílová teplota"
+      },
+      "zone_coefficient": {
+        "name": "Náročnost vytápění"
+      },
+      "zone_night_loss_rate": {
+        "name": "Noční tepelná ztráta"
+      },
+      "zone_comfort_temp": {
+        "name": "Komfortní cílová teplota"
+      },
+      "zone_eco_temp": {
+        "name": "Úsporná (Eco) cílová teplota"
+      }
+    },
+    "sensor": {
+      "virtual_valve": {
+        "name": "Virtuální požadavek ventilu"
+      },
+      "predicted_morning_temp": {
+        "name": "Odhadovaná ranní teplota"
+      }
+    },
+    "binary_sensor": {
+      "zone_hungry": {
+        "name": "Požadavek na teplo"
+      }
+    },
+    "button": {
+      "zone_boost": {
+        "name": "Boost (60 min)"
+      }
+    }
+  }
+}

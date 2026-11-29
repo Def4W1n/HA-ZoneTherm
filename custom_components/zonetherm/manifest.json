@@ -1,0 +1,12 @@
+{
+  "domain": "zonetherm",
+  "name": "ZoneTherm",
+  "codeowners": ["@Def4W1n"],
+  "config_flow": true,
+  "dependencies": ["http", "lovelace"],
+  "documentation": "https://github.com/Def4W1n/HA-ZoneTherm",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Def4W1n/HA-ZoneTherm/issues",
+  "requirements": [],
+  "version": "0.1.1"
+}

@@ -1,0 +1,177 @@
+set_simulated_time:
+  name: Set simulated time
+  description: Override the clock hour used by ZoneTherm to test day/night transitions without waiting.
+  fields:
+    mode:
+      name: Time mode
+      description: Quick preset ("auto" uses the real clock, "day" simulates 12:00, "night" simulates 21:00).
+      selector:
+        select:
+          options:
+            - label: Real clock (auto)
+              value: auto
+            - label: Day (12:00)
+              value: day
+            - label: Night (21:00)
+              value: night
+    hour:
+      name: Specific hour (0–23)
+      description: Optional explicit hour to simulate (overrides mode preset when set, except mode="auto").
+      selector:
+        number:
+          min: 0
+          max: 23
+          step: 1
+          mode: box
+
+boost_zone:
+  name: Boost zone heating
+  description: Temporarily raise a room's target temperature above Comfort, bypass boiler room quorum, and unlock night silent lock.
+  fields:
+    entity_id:
+      name: Target zone entity
+      description: Any ZoneTherm entity belonging to the room (e.g., virtual valve sensor or boost button).
+      selector:
+        entity:
+          integration: zonetherm
+          multiple: true
+    zone_id:
+      name: Zone ID
+      description: Optional ZoneTherm zone identifier if entity_id is not provided.
+      selector:
+        text:
+    duration_minutes:
+      name: Duration (minutes)
+      description: How long to keep the boost active (0 immediately cancels active boost).
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 240
+          step: 5
+          unit_of_measurement: min
+          mode: box
+    temp_offset:
+      name: Temperature boost (°C)
+      description: Degrees added above the higher of Comfort or active target temperature.
+      default: 2.0
+      selector:
+        number:
+          min: 0.5
+          max: 5.0
+          step: 0.5
+          unit_of_measurement: °C
+          mode: box
+    indefinite:
+      name: Manual (indefinite)
+      description: Keep boost active indefinitely until manually cancelled.
+      default: false
+      selector:
+        boolean:
+
+set_holiday:
+  name: Set holiday schedule
+  description: Enable, schedule (from/to dates), or clear Holiday (Eco) mode for an apartment or a room.
+  fields:
+    entity_id:
+      name: Holiday switch or entity
+      description: Apartment or room holiday switch (e.g., switch.zonetherm_<id>_holiday_mode).
+      selector:
+        entity:
+          integration: zonetherm
+          multiple: true
+    apartment_id:
+      name: Apartment ID
+      description: Optional ZoneTherm apartment identifier.
+      selector:
+        text:
+    zone_id:
+      name: Zone ID
+      description: Optional ZoneTherm room identifier.
+      selector:
+        text:
+    start:
+      name: Start date / time
+      description: ISO datetime or YYYY-MM-DD date when holiday mode starts (omit to start immediately).
+      selector:
+        text:
+    end:
+      name: End date / time
+      description: ISO datetime or YYYY-MM-DD date when holiday mode automatically ends.
+      selector:
+        text:
+    indefinite:
+      name: Indefinite
+      description: Turn holiday ON immediately with no scheduled end date.
+      default: false
+      selector:
+        boolean:
+    clear:
+      name: Clear holiday
+      description: Cancel any scheduled/active holiday and turn holiday mode OFF.
+      default: false
+      selector:
+        boolean:
+
+set_weekly_schedule:
+  name: Set weekly Comfort/Eco schedule
+  description: Configure the 30-minute Comfort time ranges for each weekday (house, apartment, or room scope).
+  fields:
+    scope:
+      name: Scope
+      description: Schedule level to update ('house', 'apartment', or 'room').
+      default: house
+      selector:
+        select:
+          options:
+            - label: House (shared)
+              value: house
+            - label: Apartment
+              value: apartment
+            - label: Room
+              value: room
+    apartment_id:
+      name: Apartment ID
+      description: Target apartment identifier (required when scope is 'apartment').
+      selector:
+        text:
+    zone_id:
+      name: Zone ID
+      description: Target room identifier (required when scope is 'room').
+      selector:
+        text:
+    schedule:
+      name: Weekly schedule
+      description: Dictionary with weekday keys mon..sun and Comfort ranges (e.g. '06:00-08:30, 16:00-22:00').
+      required: true
+      selector:
+        object:
+
+send_test_notification:
+  name: Send test mobile notification
+  description: Send a sample Live Heating, Warning, or Critical notification to all mobile apps resolved for a recipient.
+  fields:
+    target_id:
+      name: Recipient ID
+      description: Target ID in format person:person.name or service:mobile_app_device.
+      required: true
+      selector:
+        text:
+    category:
+      name: Category
+      description: Notification category to test.
+      default: live_heating
+      selector:
+        select:
+          options:
+            - label: Live Heating
+              value: live_heating
+            - label: Warnings
+              value: warnings
+            - label: Critical (Anti-Freeze)
+              value: critical
+    dashboard_url:
+      name: Dashboard URL
+      description: Optional dashboard path to open when the notification is tapped.
+      selector:
+        text:
