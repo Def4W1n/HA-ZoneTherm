@@ -52,6 +52,16 @@ def auto_enable_custom_integrations(enable_custom_integrations: Any) -> None:
     """Enable loading custom integrations in all tests."""
 
 
+@pytest.fixture(autouse=True)
+def disable_trv_command_delay():
+    """Keep existing unit tests fast by disabling inter-TRV pacing delay by default."""
+    with patch(
+        "custom_components.zonetherm.coordinator.TRV_COMMAND_DELAY_SECONDS",
+        0.0,
+    ):
+        yield
+
+
 @dataclass
 class ServiceRecorder:
     """Records mocked service calls and updates Home Assistant entity states."""

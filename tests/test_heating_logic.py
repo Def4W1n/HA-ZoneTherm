@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from freezegun.api import FrozenDateTimeFactory
@@ -5977,5 +5978,266 @@ async def test_thermometer_battery_auto_discovery_notifications_and_dedup(
     hass.states.async_set(trv_bat_reg.entity_id, "60")
     await hass.async_block_till_done()
     assert notify_calls[-1][1]["message"] == "clear_notification"
+
+
+async def test_night_lock_dropped_zigbee_trvs_verified_and_retried(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Dropped TRV commands at night_start must be retried after 45s without spamming confirmed TRVs."""
+    from homeassistant.core import Context, ServiceRegistry
+
+    freezer.move_to(datetime(2026, 11, 30, 20, 59, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        make_zone("living", "Living", coefficient=1.0, comfort_target=22.0, eco_target=20.0),
+        make_zone("bedroom", "Bedroom", coefficient=1.0, comfort_target=22.0, eco_target=20.0),
+        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=22.0, eco_target=20.0),
+    ]
+    setup_initial_states(
+        hass,
+        zones,
+        boiler_on=False,
+        mode=MODE_ECO,
+        initial_temp=22.0,
+        outdoor_temp=-3.0,
+    )
+    entry = create_mock_entry(zones)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {"entity_id": "switch.zonetherm_dry_run"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    sent_calls: list[tuple[str, int]] = []
+    orig_async_call = ServiceRegistry.async_call
+
+    async def fake_async_call(
+        self: ServiceRegistry,
+        domain: str,
+        service: str,
+        service_data: dict | None = None,
+        blocking: bool = False,
+        context: Context | None = None,
+        target: dict | None = None,
+        return_response: bool = False,
+    ):
+        data = service_data or {}
+        entity_id = data.get("entity_id")
+        if (
+            domain == "number"
+            and service == "set_value"
+            and isinstance(entity_id, str)
+            and not entity_id.startswith("number.zonetherm_")
+        ):
+            sent_calls.append((entity_id, int(data["value"])))
+            return None
+        return await orig_async_call(
+            self,
+            domain,
+            service,
+            service_data,
+            blocking=blocking,
+            context=context,
+            target=target,
+            return_response=return_response,
+        )
+
+    with patch.object(ServiceRegistry, "async_call", fake_async_call):
+        # 1. Cross 21:00 -> initial burst sent for all 3 zones, none have reported back yet
+        freezer.move_to(datetime(2026, 11, 30, 21, 0, 0, tzinfo=PRAGUE_TZ))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert len(sent_calls) == 3
+        expected_targets = {eid: val for eid, val in sent_calls}
+        assert all(v > 0 for v in expected_targets.values())
+        assert hass.states.get("switch.zonetherm_dry_run").attributes["total_valve_open_percent"] == sum(expected_targets.values())
+
+        # 2. At +15s: living reports back; bedroom & kitchen dropped command; temp sensor updates at +20s
+        # Must NOT retry before 45s AND must keep pending total_valve_open_percent intact
+        sent_calls.clear()
+        freezer.tick(timedelta(seconds=15))
+        hass.states.async_set("number.living_valve_position", str(expected_targets["number.living_valve_position"]))
+        await hass.async_block_till_done()
+
+        freezer.tick(timedelta(seconds=5))
+        hass.states.async_set("sensor.kitchen_temp", "21.9")
+        await hass.async_block_till_done()
+
+        assert sent_calls == []
+        assert hass.states.get("switch.zonetherm_dry_run").attributes["total_valve_open_percent"] == sum(expected_targets.values())
+
+        # 3. At +45s (21:00:45) -> verification timer fires and retries ONLY bedroom & kitchen (not living!)
+        freezer.tick(timedelta(seconds=25))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert sorted(sent_calls) == sorted([
+            ("number.bedroom_valve_position", expected_targets["number.bedroom_valve_position"]),
+            ("number.kitchen_valve_position", expected_targets["number.kitchen_valve_position"]),
+        ])
+
+        # 4. Bedroom confirms at +60s; kitchen stays stubbornly at 0 -> retries up to max 3, then stops
+        sent_calls.clear()
+        freezer.tick(timedelta(seconds=15))
+        hass.states.async_set("number.bedroom_valve_position", str(expected_targets["number.bedroom_valve_position"]))
+        await hass.async_block_till_done()
+
+        # Retry #2 at +90s (only kitchen)
+        freezer.tick(timedelta(seconds=30))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert sent_calls == [("number.kitchen_valve_position", expected_targets["number.kitchen_valve_position"])]
+
+        # Retry #3 at +135s (only kitchen)
+        sent_calls.clear()
+        freezer.tick(timedelta(seconds=45))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert sent_calls == [("number.kitchen_valve_position", expected_targets["number.kitchen_valve_position"])]
+
+        # At +180s -> max 3 retries exhausted, gives up cleanly with zero further calls
+        sent_calls.clear()
+        freezer.tick(timedelta(seconds=45))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert sent_calls == []
+
+
+async def test_half_hour_night_boundary_does_not_double_trigger(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Apartment night_start='21:30' in apartment schedule mode must evaluate only once at 21:30:00."""
+    from custom_components.zonetherm.const import (
+        CONF_ENTRY_TYPE,
+        ENTRY_TYPE_APARTMENT,
+        ENTRY_TYPE_GLOBAL,
+    )
+
+    freezer.move_to(datetime(2026, 11, 30, 21, 29, 0, tzinfo=PRAGUE_TZ))
+    hass.states.async_set(TEST_BOILER_ENTITY, "off")
+    hass.states.async_set(TEST_SEASON_ENTITY, "on")
+    hass.states.async_set(TEST_OUTDOOR_TEMP_ENTITY, "-3.0")
+    hass.states.async_set("sensor.living_t", "22.0")
+    hass.states.async_set("number.living_v", "0")
+
+    weekly = {day: ["07:00-21:30"] for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
+    global_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="ZoneTherm",
+        unique_id=DOMAIN,
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
+            CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+            CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT,
+            CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
+        },
+    )
+    apt_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Kadlecovi",
+        unique_id=f"{DOMAIN}_apt_k",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
+            CONF_APARTMENT_ID: "apt_k",
+            CONF_APARTMENT_NAME: "Kadlecovi",
+            CONF_APARTMENT_SCHEDULE_MODE: APT_SCHEDULE_APARTMENT,
+            CONF_COMFORT_TARGET: 22.0,
+            CONF_ECO_TARGET: 20.0,
+            CONF_NIGHT_START: "21:30",
+            CONF_NIGHT_END: "07:30",
+            CONF_WEEKLY_SCHEDULE: weekly,
+        },
+        subentries_data=[
+            {
+                "subentry_type": SUBENTRY_TYPE_ROOM,
+                "title": "Obývák",
+                "unique_id": "apt_k_living",
+                "data": {
+                    CONF_ZONE_ID: "apt_k_living",
+                    CONF_ZONE_NAME: "Obývák",
+                    CONF_APARTMENT_ID: "apt_k",
+                    CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
+                    CONF_TEMP_ENTITY: "sensor.living_t",
+                    CONF_PRIMARY_VALVE: "number.living_v",
+                    CONF_HEATING_COEFFICIENT: 1.0,
+                    CONF_NIGHT_LOSS_RATE: 0.15,
+                },
+            },
+        ],
+    )
+    for entry in (global_entry, apt_entry):
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    coordinator = hass.data[DOMAIN]["coordinator"]
+    eval_count = 0
+    orig_evaluate = coordinator._async_evaluate
+
+    async def counting_evaluate():
+        nonlocal eval_count
+        eval_count += 1
+        return await orig_evaluate()
+
+    with patch.object(coordinator, "_async_evaluate", side_effect=counting_evaluate):
+        freezer.move_to(datetime(2026, 11, 30, 21, 30, 0, tzinfo=PRAGUE_TZ))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert eval_count == 1
+
+
+async def test_trv_command_pacing_delays_consecutive_calls(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Consecutive physical TRV number.set_value calls must be paced by TRV_COMMAND_DELAY_SECONDS."""
+    import asyncio
+
+    freezer.move_to(datetime(2026, 11, 30, 20, 59, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        make_zone("living", "Living", coefficient=1.0, comfort_target=22.0, eco_target=20.0),
+        make_zone("bedroom", "Bedroom", coefficient=1.0, comfort_target=22.0, eco_target=20.0),
+    ]
+    await _setup_integration(
+        hass,
+        zones,
+        dry_run=False,
+        boiler_on=False,
+        mode=MODE_ECO,
+        initial_temp=22.0,
+        outdoor_temp=-3.0,
+    )
+    service_recorder.clear()
+
+    sleep_delays: list[float] = []
+    orig_sleep = asyncio.sleep
+
+    async def spy_sleep(delay: float, *args, **kwargs):
+        sleep_delays.append(delay)
+        return await orig_sleep(0, *args, **kwargs)
+
+    with (
+        patch("custom_components.zonetherm.coordinator.TRV_COMMAND_DELAY_SECONDS", 0.25),
+        patch("custom_components.zonetherm.coordinator.asyncio.sleep", side_effect=spy_sleep),
+    ):
+        freezer.move_to(datetime(2026, 11, 30, 21, 0, 0, tzinfo=PRAGUE_TZ))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert len(service_recorder.number_set_calls) == 2
+    assert any(0.0 < d <= 0.25 for d in sleep_delays)
+
 
 
