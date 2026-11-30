@@ -5551,3 +5551,20 @@ async def test_diagnostics_snapshot_redaction_and_recorder_history(
     assert "friendly_name" not in vv_point["a"]
     assert "icon" not in vv_point["a"]
 
+    # Validate manifest hassfest ordering and recorder after_dependencies
+    import json
+    from pathlib import Path
+
+    manifest_path = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "zonetherm"
+        / "manifest.json"
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    keys = list(manifest.keys())
+    assert keys[:2] == ["domain", "name"]
+    assert keys[2:] == sorted(keys[2:])
+    assert "recorder" in manifest["after_dependencies"]
+    assert manifest["categories"] == ["climate.thermostats_heating"]
+

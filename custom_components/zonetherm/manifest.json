@@ -1,6 +1,8 @@
 {
   "domain": "zonetherm",
   "name": "ZoneTherm",
+  "after_dependencies": ["recorder"],
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@Def4W1n"],
   "config_flow": true,
   "dependencies": ["http", "lovelace"],
