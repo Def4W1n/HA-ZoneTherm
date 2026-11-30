@@ -5430,3 +5430,124 @@ async def test_dry_run_setup_builtin_season_and_conditional_global_details(
     assert saved_notif["house_rules"][0]["warnings"] is True
     assert saved_notif["house_rules"][0]["critical"] is True
 
+
+async def test_diagnostics_snapshot_redaction_and_recorder_history(
+    hass: HomeAssistant,
+    default_zones: list[dict],
+) -> None:
+    """Test diagnostics bundle structure, sensitive field redaction, and 48h history export."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from homeassistant.components.diagnostics import REDACTED
+    from homeassistant.core import State
+    from homeassistant.helpers.recorder import DATA_INSTANCE
+    from custom_components.zonetherm.const import (
+        CONF_CHART_URL,
+        CONF_NOTIFICATION_SETTINGS,
+        CONF_PRIMARY_VALVE,
+        CONF_TEMP_ENTITY,
+    )
+    from custom_components.zonetherm.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+
+    zones_with_chart = [dict(z) for z in default_zones]
+    zones_with_chart[0][CONF_CHART_URL] = "https://grafana.local/d/secret-panel"
+    entry = await _setup_integration(
+        hass,
+        zones_with_chart,
+        dry_run=True,
+        global_extra={
+            CONF_NOTIFICATION_SETTINGS: {
+                "enabled": True,
+                "scope": "house",
+                "dashboard_url": "/lovelace/private-dash",
+                "house_rules": [
+                    {
+                        "target_id": "person:person.alice",
+                        "live_heating": True,
+                        "warnings": True,
+                        "critical": True,
+                    }
+                ],
+                "apartment_rules": {},
+            }
+        },
+    )
+
+    # 1. Without Recorder loaded, diagnostics still succeeds cleanly
+    diag_no_rec = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag_no_rec["history_48h"]["available"] is False
+    assert diag_no_rec["history_48h"]["reason"] == "recorder_not_loaded"
+
+    # Sensitive fields redacted; diagnostic heating fields preserved
+    notif_cfg = diag_no_rec["config_entry"]["data"][CONF_NOTIFICATION_SETTINGS]
+    assert notif_cfg["enabled"] is True
+    assert notif_cfg["scope"] == "house"
+    assert notif_cfg["dashboard_url"] == REDACTED
+    assert notif_cfg["house_rules"] == REDACTED
+
+    sub_data = diag_no_rec["config_entry"]["subentries"][0]["data"]
+    assert sub_data[CONF_CHART_URL] == REDACTED
+
+    snap = diag_no_rec["coordinator_snapshot"]
+    assert snap["runtime_flags"]["dry_run"] is True
+    z0_id = zones_with_chart[0][CONF_ZONE_ID]
+    assert z0_id in snap["zones"]
+    assert snap["zones"][z0_id]["heating_coefficient"] == 1.7
+    assert snap["zones"][z0_id]["runtime"]["virtual_valve"] is not None
+
+    # 2. With Recorder active, 48h history is compacted with filtered thermal attributes
+    vv_entity = f"sensor.zonetherm_{z0_id}_virtual_valve"
+    temp_entity = zones_with_chart[0][CONF_TEMP_ENTITY]
+    valve_entity = zones_with_chart[0][CONF_PRIMARY_VALVE]
+    fake_history = {
+        temp_entity: [
+            State(
+                temp_entity,
+                "20.3",
+                {"friendly_name": "Temp Kitchen", "unit_of_measurement": "°C"},
+            )
+        ],
+        valve_entity: [
+            State(valve_entity, "45", {"friendly_name": "TRV Kitchen"})
+        ],
+        vv_entity: [
+            State(
+                vv_entity,
+                "45",
+                {
+                    "current_temp": 20.3,
+                    "target_temp": 21.0,
+                    "simulated_valve": 45,
+                    "active_mode": "Comfort",
+                    "friendly_name": "Should Not Be Stored",
+                    "icon": "mdi:valve",
+                },
+            )
+        ],
+    }
+
+    fake_recorder = MagicMock()
+    fake_recorder.async_add_executor_job = AsyncMock(return_value=fake_history)
+
+    hass.data[DATA_INSTANCE] = fake_recorder
+    try:
+        diag_with_rec = await async_get_config_entry_diagnostics(hass, entry)
+    finally:
+        hass.data.pop(DATA_INSTANCE, None)
+
+    hist = diag_with_rec["history_48h"]
+    assert hist["available"] is True
+    assert hist["hours"] == 48
+    assert hist["entities"][temp_entity]["count"] == 1
+    assert hist["entities"][temp_entity]["points"][0]["s"] == "20.3"
+    assert "a" not in hist["entities"][temp_entity]["points"][0]
+
+    vv_point = hist["entities"][vv_entity]["points"][0]
+    assert vv_point["s"] == "45"
+    assert vv_point["a"]["current_temp"] == 20.3
+    assert vv_point["a"]["target_temp"] == 21.0
+    assert vv_point["a"]["simulated_valve"] == 45
+    assert "friendly_name" not in vv_point["a"]
+    assert "icon" not in vv_point["a"]
+
