@@ -2219,6 +2219,134 @@ async def test_night_thermal_cycle_dual_trv_overheat_and_unlock(
     )
 
 
+async def test_night_lock_morning_comfort_transition_does_not_close_valves(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Test Comfort start at 07:00 during active night lock (until 07:30) keeps pre-opened TRVs open."""
+    from custom_components.zonetherm.const import (
+        CONF_ENTRY_TYPE,
+        ENTRY_TYPE_APARTMENT,
+        ENTRY_TYPE_GLOBAL,
+    )
+
+    freezer.move_to(datetime(2026, 11, 28, 21, 29, 0, tzinfo=PRAGUE_TZ))
+    hass.states.async_set(TEST_BOILER_ENTITY, "off")
+    hass.states.async_set(TEST_SEASON_ENTITY, "on")
+    hass.states.async_set(TEST_OUTDOOR_TEMP_ENTITY, "-3.0")
+    hass.states.async_set("sensor.living_t", "21.5")
+    hass.states.async_set("number.living_v", "0")
+
+    weekly = {
+        day: ["07:00-21:30"]
+        for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+    }
+    global_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="ZoneTherm",
+        unique_id=DOMAIN,
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
+            CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+            CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT,
+            CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_MIN_TOTAL_VALVE_OPEN: 0,
+        },
+    )
+    apt_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Kadlecovi",
+        unique_id=f"{DOMAIN}_apt_k",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
+            CONF_APARTMENT_ID: "apt_k",
+            CONF_APARTMENT_NAME: "Kadlecovi",
+            CONF_APARTMENT_SCHEDULE_MODE: APT_SCHEDULE_APARTMENT,
+            CONF_COMFORT_TARGET: 22.0,
+            CONF_ECO_TARGET: 18.0,
+            CONF_NIGHT_START: "21:30",
+            CONF_NIGHT_END: "07:30",
+            CONF_WEEKLY_SCHEDULE: weekly,
+        },
+        subentries_data=[
+            {
+                "subentry_type": SUBENTRY_TYPE_ROOM,
+                "title": "Obývák",
+                "unique_id": "apt_k_living",
+                "data": {
+                    CONF_ZONE_ID: "apt_k_living",
+                    CONF_ZONE_NAME: "Obývák",
+                    CONF_APARTMENT_ID: "apt_k",
+                    CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
+                    CONF_TEMP_ENTITY: "sensor.living_t",
+                    CONF_PRIMARY_VALVE: "number.living_v",
+                    CONF_HEATING_COEFFICIENT: 1.0,
+                    CONF_NIGHT_LOSS_RATE: 0.15,
+                },
+            },
+        ],
+    )
+
+    for entry in (global_entry, apt_entry):
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {"entity_id": "switch.zonetherm_dry_run"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    # 21:30 triggers night lock (until 07:30) and pre-opens TRV based on morning prediction
+    freezer.move_to(datetime(2026, 11, 28, 21, 30, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("switch.zonetherm_dry_run").attributes[
+            "night_lock_active"
+        ]
+        is True
+    )
+    preopened = int(hass.states.get("number.living_v").state)
+    assert preopened > 0
+
+    # Overnight room cools to 19.2 °C (above Eco+0.5=18.5, below Comfort=22.0)
+    hass.states.async_set("sensor.living_t", "19.2")
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "off"
+
+    # 07:00 Comfort starts while night lock stays active until 07:30
+    service_recorder.clear()
+    freezer.move_to(datetime(2026, 11, 29, 7, 0, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("switch.zonetherm_dry_run").attributes[
+            "night_lock_active"
+        ]
+        is True
+    )
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
+    assert int(hass.states.get("number.living_v").state) == preopened
+    assert len(service_recorder.number_set_calls) == 0
+
+    # Overheating above Comfort+0.5 (22.5 °C) still triggers safety close
+    hass.states.async_set("sensor.living_t", "22.8")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.living_v").state == "0"
+
+
 async def test_mixed_night_mode_locked_and_unlocked_zones(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,

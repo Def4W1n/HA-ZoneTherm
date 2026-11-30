@@ -3321,11 +3321,11 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         )
                         continue
                     if boiler_on or heating_active:
-                        current_temp, _, eco_temp, _, _, _ = zone_metrics[zid]
+                        current_temp, _, _, target_temp, _, _ = zone_metrics[zid]
                         if (
                             current_temp is not None
                             and current_temp
-                            > eco_temp + NIGHT_SAFETY_OVERHEAT_OFFSET
+                            > target_temp + NIGHT_SAFETY_OVERHEAT_OFFSET
                         ):
                             await self._async_write_zone_valve(
                                 zone, 0, planned_valves
