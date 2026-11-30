@@ -675,6 +675,10 @@ const PILL_CARD_SCHEMA = [
   { name: "icon", selector: { icon: {} } },
   { name: "temp_entity", selector: { entity: { domain: "sensor" } } },
   {
+    name: "temp_battery_entity",
+    selector: { entity: { domain: "sensor", device_class: "battery" } },
+  },
+  {
     name: "comfort_entity",
     selector: { entity: { domain: ["input_number", "number"] } },
   },
@@ -743,6 +747,7 @@ const PILL_EDITOR_LABELS = {
   room_name: "Zone Name",
   icon: "Room Icon",
   temp_entity: "Room Temperature Sensor",
+  temp_battery_entity: "Thermometer Battery (Optional)",
   comfort_entity: "Comfort Target Temperature",
   eco_entity: "Eco Target Temperature",
   valve_entity: "Primary TRV Valve",
@@ -1252,6 +1257,21 @@ class HeatingPillCard extends HTMLElement {
         .battery-alert-icon.visible {
           display: inline-flex;
         }
+        .temp-battery-badge {
+          display: none;
+          align-items: center;
+          gap: 1px;
+          color: #ff5252;
+          font-size: 11px;
+          font-weight: 600;
+          white-space: nowrap;
+        }
+        .temp-battery-badge.visible {
+          display: inline-flex;
+        }
+        .temp-battery-badge ha-icon {
+          --mdc-icon-size: 13px;
+        }
         .flow-alert-icon {
           display: none;
           color: #64b5f6;
@@ -1593,6 +1613,10 @@ class HeatingPillCard extends HTMLElement {
                 icon="mdi:battery-alert"
                 title="Low TRV battery"
               ></ha-icon>
+              <span class="temp-battery-badge" title="Low thermometer battery">
+                <ha-icon icon="mdi:thermometer"></ha-icon>
+                <span class="temp-battery-text"></span>
+              </span>
               <ha-icon
                 class="trv-alert-icon"
                 icon="mdi:radiator-off"
@@ -1782,7 +1806,7 @@ class HeatingPillCard extends HTMLElement {
     }
     lockEl.classList.toggle("visible", isNightWindow && roomNightLock);
 
-    // Batteries (1 or 2 TRV batteries)
+    // Batteries (1 or 2 TRV batteries + optional thermometer battery)
     const b1 = cfg.battery_entity
       ? readNum(hass, cfg.battery_entity, null)
       : null;
@@ -1790,29 +1814,47 @@ class HeatingPillCard extends HTMLElement {
     const b2 = secondBatEntity
       ? readNum(hass, secondBatEntity, null)
       : null;
+    const tBat = cfg.temp_battery_entity
+      ? readNum(hass, cfg.temp_battery_entity, null)
+      : null;
     const batBadge = this.shadowRoot.querySelector(".battery-badge");
     const batIconEl = this.shadowRoot.querySelector(".battery-icon");
     const batText = this.shadowRoot.querySelector(".battery-text");
     const batAlertEl = this.shadowRoot.querySelector(".battery-alert-icon");
-    if (b1 !== null || b2 !== null) {
+    const tempBatBadge = this.shadowRoot.querySelector(".temp-battery-badge");
+    const tempBatText = this.shadowRoot.querySelector(".temp-battery-text");
+    const hasTrvBat = b1 !== null || b2 !== null;
+    const pickBatteryIcon = (pct) => {
+      if (pct <= 15) return "mdi:battery-alert-variant-outline";
+      if (pct <= 30) return "mdi:battery-20";
+      if (pct <= 60) return "mdi:battery-50";
+      if (pct <= 85) return "mdi:battery-80";
+      return "mdi:battery";
+    };
+    if (hasTrvBat) {
       batBadge.style.display = "inline-flex";
-      let minBat = 100;
+      let minTrvBat = 100;
       if (b1 !== null && b2 !== null) {
         batText.textContent = `${Math.round(b1)}/${Math.round(b2)}%`;
-        minBat = Math.min(b1, b2);
+        minTrvBat = Math.min(b1, b2);
       } else {
         const single = b1 !== null ? b1 : b2;
         batText.textContent = `${Math.round(single)}%`;
-        minBat = single;
+        minTrvBat = single;
       }
-      let batIcon = "mdi:battery";
-      if (minBat <= 15) batIcon = "mdi:battery-alert-variant-outline";
-      else if (minBat <= 30) batIcon = "mdi:battery-20";
-      else if (minBat <= 60) batIcon = "mdi:battery-50";
-      else if (minBat <= 85) batIcon = "mdi:battery-80";
-      batIconEl.setAttribute("icon", batIcon);
-      const isLowBattery = minBat <= 20;
-      batBadge.classList.toggle("low", isLowBattery);
+      batIconEl.setAttribute("icon", pickBatteryIcon(minTrvBat));
+      const isLowTrvBattery = minTrvBat <= 20;
+      batBadge.classList.toggle("low", isLowTrvBattery);
+      batBadge.setAttribute(
+        "title",
+        tBat !== null
+          ? isCzech(hass)
+            ? `Baterie hlavice: ${batText.textContent} • Teploměr: ${Math.round(tBat)}%`
+            : `TRV battery: ${batText.textContent} • Thermometer: ${Math.round(tBat)}%`
+          : isCzech(hass)
+            ? `Baterie hlavice: ${batText.textContent}`
+            : `TRV battery: ${batText.textContent}`
+      );
       if (batAlertEl) {
         batAlertEl.setAttribute(
           "title",
@@ -1820,11 +1862,35 @@ class HeatingPillCard extends HTMLElement {
             ? `Nízká baterie hlavice (${batText.textContent})`
             : `Low TRV battery (${batText.textContent})`
         );
-        batAlertEl.classList.toggle("visible", isLowBattery);
+        batAlertEl.classList.toggle("visible", isLowTrvBattery);
       }
+    } else if (tBat !== null) {
+      batBadge.style.display = "inline-flex";
+      batText.textContent = `${Math.round(tBat)}%`;
+      batIconEl.setAttribute("icon", pickBatteryIcon(tBat));
+      batBadge.classList.toggle("low", tBat <= 20);
+      batBadge.setAttribute(
+        "title",
+        isCzech(hass)
+          ? `Baterie teploměru (${Math.round(tBat)} %)`
+          : `Thermometer battery (${Math.round(tBat)}%)`
+      );
+      batAlertEl?.classList.remove("visible");
     } else {
       batBadge.style.display = "none";
+      batBadge.removeAttribute("title");
       batAlertEl?.classList.remove("visible");
+    }
+    if (tempBatBadge && tempBatText) {
+      const isLowTempBattery = tBat !== null && tBat <= 20;
+      tempBatText.textContent = tBat !== null ? `${Math.round(tBat)}%` : "";
+      tempBatBadge.setAttribute(
+        "title",
+        isCzech(hass)
+          ? `Nízká baterie teploměru (${Math.round(tBat ?? 0)} %)`
+          : `Low thermometer battery (${Math.round(tBat ?? 0)}%)`
+      );
+      tempBatBadge.classList.toggle("visible", isLowTempBattery);
     }
 
     // Target & current temperatures
@@ -2389,6 +2455,10 @@ class HeatingHeaderCard extends HTMLElement {
           border-color: #4dd0e1;
           box-shadow: 0 0 14px rgba(77, 208, 225, 0.35);
         }
+        .header-card.boiler-unavailable {
+          border-color: #ff5252;
+          box-shadow: 0 0 14px rgba(255, 82, 82, 0.35);
+        }
         .left-group {
           display: flex;
           align-items: center;
@@ -2419,6 +2489,10 @@ class HeatingHeaderCard extends HTMLElement {
           background: #13343d;
           color: #4dd0e1;
         }
+        .header-card.boiler-unavailable .flame-circle {
+          background: rgba(255, 82, 82, 0.2);
+          color: #ff5252;
+        }
         .flame-circle ha-icon {
           --mdc-icon-size: 22px;
         }
@@ -2448,6 +2522,9 @@ class HeatingHeaderCard extends HTMLElement {
         }
         .header-card.anti-freeze .duration {
           color: #4dd0e1;
+        }
+        .header-card.boiler-unavailable .duration {
+          color: #ff5252;
         }
         .right-group {
           display: flex;
@@ -2573,12 +2650,19 @@ class HeatingHeaderCard extends HTMLElement {
     const dryRunStateObj = hass.states[dryRunEntity];
     const dryRunOn = dryRunStateObj?.state === "on";
     const boilerStateObj = boilerEntity ? hass.states[boilerEntity] : null;
+    const boilerUnavailable =
+      Boolean(dryAttrs.boiler_unavailable ?? cfg.boiler_unavailable) ||
+      (Boolean(boilerEntity) &&
+        (!boilerStateObj ||
+          boilerStateObj.state === "unavailable" ||
+          boilerStateObj.state === "unknown"));
     const boilerOn = dryRunOn
       ? Boolean(dryAttrs.simulated_boiler_on)
       : boilerStateObj?.state === "on";
 
     const cardEl = this.shadowRoot.querySelector(".header-card");
     cardEl.classList.toggle("boiler-on", boilerOn);
+    cardEl.classList.toggle("boiler-unavailable", boilerUnavailable);
 
     this.shadowRoot.querySelector(".title").textContent =
       cfg.title || (cs ? "Vytápění" : "Heating");
@@ -2595,15 +2679,22 @@ class HeatingHeaderCard extends HTMLElement {
         : boilerOn
           ? `Simulating heat for ${durationText}`
           : `Simulation idle for ${durationText}`
-      : cs
-        ? boilerOn
-          ? `Topí ${durationText}`
-          : `Vypnuto ${durationText}`
-        : boilerOn
-          ? `Heating for ${durationText}`
-          : `Idle for ${durationText}`;
+      : boilerUnavailable
+        ? cs
+          ? `Kotel nedostupný (${durationText})`
+          : `Boiler unavailable (${durationText})`
+        : cs
+          ? boilerOn
+            ? `Topí ${durationText}`
+            : `Vypnuto ${durationText}`
+          : boilerOn
+            ? `Heating for ${durationText}`
+            : `Idle for ${durationText}`;
 
     const hints = [];
+    if (boilerUnavailable && dryRunOn) {
+      hints.push(cs ? "Kotel nedostupný" : "Boiler unavailable");
+    }
     const holdReason = dryAttrs.boiler_hold_reason || cfg.boiler_hold_reason;
     const holdRemSec = Number(
       dryAttrs.boiler_hold_remaining_seconds ??
@@ -2653,7 +2744,11 @@ class HeatingHeaderCard extends HTMLElement {
     if (flameIconEl) {
       flameIconEl.setAttribute(
         "icon",
-        antiFreezeActive ? "mdi:snowflake-alert" : "mdi:fire"
+        boilerUnavailable
+          ? "mdi:fire-off"
+          : antiFreezeActive
+            ? "mdi:snowflake-alert"
+            : "mdi:fire"
       );
     }
     if (hints.length > 0) {
@@ -5327,6 +5422,36 @@ class ZoneThermPopupDialog extends HTMLElement {
     const schedMode =
       this._layout?.schedule_mode || dryAttrs.schedule_mode || "external";
 
+    // Live boiler unavailable banner (shown whenever boiler entity is offline/unavailable)
+    const buTile = document.createElement("div");
+    buTile.className = "tile tile-row";
+    buTile.dataset.boilerUnavailTile = boilerEnt || "";
+    buTile.style.cssText =
+      "display:none;border-color:#ff5252;background:rgba(255,82,82,0.08);";
+    const buHead = document.createElement("div");
+    buHead.className = "tile-head";
+    const buBadge = document.createElement("div");
+    buBadge.className = "badge-circle red";
+    const buIc = document.createElement("ha-icon");
+    buIc.setAttribute("icon", "mdi:fire-off");
+    buBadge.appendChild(buIc);
+    const buMeta = document.createElement("div");
+    buMeta.className = "tile-meta";
+    const buTitle = document.createElement("div");
+    buTitle.className = "tile-title";
+    buTitle.textContent = cs ? "Kotel nedostupný" : "Boiler Unavailable";
+    const buSub = document.createElement("div");
+    buSub.className = "tile-sub";
+    buSub.textContent = cs
+      ? `Entita kotle (${boilerEnt || "?"}) neodpovídá`
+      : `Boiler entity (${boilerEnt || "?"}) is offline`;
+    buMeta.appendChild(buTitle);
+    buMeta.appendChild(buSub);
+    buHead.appendChild(buBadge);
+    buHead.appendChild(buMeta);
+    buTile.appendChild(buHead);
+    body.appendChild(buTile);
+
     // Row 1: Season + Mode / Weekly Schedule
     if (seasonEnt || modeEnt || schedMode !== "external") {
       const topGrid = document.createElement("div");
@@ -6462,6 +6587,21 @@ class ZoneThermPopupDialog extends HTMLElement {
         b.style.background = active ? "#d4842a" : "transparent";
         b.style.color = active ? "#fff" : "#aaa";
       }
+    }
+
+    const buTile = this.shadowRoot.querySelector("[data-boiler-unavail-tile]");
+    if (buTile) {
+      const boilerEnt = buTile.dataset.boilerUnavailTile;
+      const dryEnt = this._config.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
+      const dryAttrs = hass.states[dryEnt]?.attributes || {};
+      const boilerSt = boilerEnt ? hass.states[boilerEnt] : null;
+      const isBoilerUnavail =
+        Boolean(dryAttrs.boiler_unavailable ?? this._config.boiler_unavailable) ||
+        (Boolean(boilerEnt) &&
+          (!boilerSt ||
+            boilerSt.state === "unavailable" ||
+            boilerSt.state === "unknown"));
+      buTile.style.display = isBoilerUnavail ? "flex" : "none";
     }
 
     // Boost tile state

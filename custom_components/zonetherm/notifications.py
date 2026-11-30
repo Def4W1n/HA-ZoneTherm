@@ -13,8 +13,6 @@ from homeassistant.util import dt as dt_util, slugify
 from .const import (
     CONF_APARTMENT_ID,
     CONF_APARTMENT_NAME,
-    CONF_BATTERY_ENTITY,
-    CONF_BATTERY_ENTITY_2,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
     DEFAULT_NOTIFICATION_DASHBOARD_URL,
@@ -26,6 +24,7 @@ from .const import (
     NOTIF_CAT_WARNINGS,
     NOTIF_SCOPE_APARTMENT,
     NOTIF_SCOPE_HOUSE,
+    resolve_zone_battery_entities,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -388,6 +387,8 @@ class ZoneThermNotificationManager:
         self._critical_sent_services: dict[str, set[str]] = {}
         self._low_battery_zones: set[str] = set()
         self._critical_battery_zones: set[str] = set()
+        self._low_temp_battery_zones: set[str] = set()
+        self._critical_temp_battery_zones: set[str] = set()
 
     def _active_services_for_scope(
         self,
@@ -464,6 +465,60 @@ class ZoneThermNotificationManager:
                 {"message": "clear_notification", "data": {"tag": tag}},
             )
 
+    def _collect_battery_issue(
+        self,
+        zid: str,
+        zname: str,
+        entities: list[str],
+        *,
+        low_zones: set[str],
+        critical_zones: set[str],
+        code_prefix: str,
+        label_cs: str,
+        label_en: str,
+        crit_label_cs: str,
+        crit_label_en: str,
+        cs: bool,
+    ) -> tuple[str, str] | None:
+        """Evaluate battery entities with hysteresis and return warning tuple or None."""
+        bat_values: list[float] = []
+        for bat_ent in entities:
+            st = self.hass.states.get(bat_ent)
+            if st is None or st.state in ("unknown", "unavailable"):
+                continue
+            try:
+                bat_values.append(float(st.state))
+            except (TypeError, ValueError):
+                continue
+
+        if not bat_values:
+            low_zones.discard(zid)
+            critical_zones.discard(zid)
+            return None
+
+        min_bat = min(bat_values)
+        if min_bat >= LOW_BATTERY_CLEAR_PERCENT:
+            low_zones.discard(zid)
+            critical_zones.discard(zid)
+            return None
+
+        if min_bat <= LOW_BATTERY_ALERT_PERCENT or zid in low_zones:
+            low_zones.add(zid)
+            if min_bat <= LOW_BATTERY_CRITICAL_PERCENT or (
+                min_bat < LOW_BATTERY_CLEAR_PERCENT and zid in critical_zones
+            ):
+                critical_zones.add(zid)
+                return (
+                    f"{code_prefix}_critical",
+                    f"{zname}: {crit_label_cs if cs else crit_label_en} ({round(min_bat)} %)",
+                )
+            critical_zones.discard(zid)
+            return (
+                code_prefix,
+                f"{zname}: {label_cs if cs else label_en} ({round(min_bat)} %)",
+            )
+        return None
+
     def _collect_zone_warning_issues(
         self,
         zone: dict[str, Any],
@@ -500,44 +555,36 @@ class ZoneThermNotificationManager:
                 )
             )
 
-        bat_values: list[float] = []
-        for bat_key in (CONF_BATTERY_ENTITY, CONF_BATTERY_ENTITY_2):
-            bat_ent = zone.get(bat_key)
-            if not bat_ent:
-                continue
-            st = self.hass.states.get(bat_ent)
-            if st is None or st.state in ("unknown", "unavailable"):
-                continue
-            try:
-                bat_values.append(float(st.state))
-            except (TypeError, ValueError):
-                continue
+        trv_bats, temp_bats = resolve_zone_battery_entities(self.hass, zone)
+        if trv_issue := self._collect_battery_issue(
+            zid,
+            zname,
+            trv_bats,
+            low_zones=self._low_battery_zones,
+            critical_zones=self._critical_battery_zones,
+            code_prefix="low_battery",
+            label_cs="Nízká baterie hlavice",
+            label_en="Low TRV battery",
+            crit_label_cs="Kriticky nízká baterie hlavice",
+            crit_label_en="Critically low TRV battery",
+            cs=cs,
+        ):
+            issues.append(trv_issue)
 
-        if bat_values:
-            min_bat = min(bat_values)
-            if min_bat >= LOW_BATTERY_CLEAR_PERCENT:
-                self._low_battery_zones.discard(zid)
-                self._critical_battery_zones.discard(zid)
-            elif min_bat <= LOW_BATTERY_ALERT_PERCENT:
-                self._low_battery_zones.add(zid)
-                if min_bat <= LOW_BATTERY_CRITICAL_PERCENT:
-                    self._critical_battery_zones.add(zid)
-                    issues.append(
-                        (
-                            "low_battery_critical",
-                            f"{zname}: {'Kriticky nízká baterie hlavice' if cs else 'Critically low TRV battery'} ({round(min_bat)} %)",
-                        )
-                    )
-                else:
-                    issues.append(
-                        (
-                            "low_battery",
-                            f"{zname}: {'Nízká baterie hlavice' if cs else 'Low TRV battery'} ({round(min_bat)} %)",
-                        )
-                    )
-        else:
-            self._low_battery_zones.discard(zid)
-            self._critical_battery_zones.discard(zid)
+        if temp_issue := self._collect_battery_issue(
+            zid,
+            zname,
+            temp_bats,
+            low_zones=self._low_temp_battery_zones,
+            critical_zones=self._critical_temp_battery_zones,
+            code_prefix="low_temp_battery",
+            label_cs="Nízká baterie teploměru",
+            label_en="Low thermometer battery",
+            crit_label_cs="Kriticky nízká baterie teploměru",
+            crit_label_en="Critically low thermometer battery",
+            cs=cs,
+        ):
+            issues.append(temp_issue)
 
         return issues
 
@@ -558,6 +605,7 @@ class ZoneThermNotificationManager:
         anti_freeze_map: dict[str, bool],
         trv_unavailable_map: dict[str, bool],
         window_unavail_map: dict[str, bool],
+        boiler_unavailable: bool = False,
         now_utc: datetime,
     ) -> None:
         """Evaluate live heating, warnings, and critical anti-freeze notifications."""
@@ -674,9 +722,16 @@ class ZoneThermNotificationManager:
             else:
                 self._live_started.pop(live_tag, None)
 
-            # 2. Bundled warnings (battery <= 20%, offline thermometer, unavailable TRV/window sensor)
+            # 2. Bundled warnings (battery <= 20%, offline boiler/thermometer, unavailable TRV/window sensor)
             issue_sigs: set[tuple[str, str]] = set()
             issue_lines: list[str] = []
+            if boiler_unavailable:
+                issue_sigs.add(("__boiler__", "boiler_unavailable"))
+                issue_lines.append(
+                    "Kotel nedostupný (entita kotle offline)"
+                    if cs
+                    else "Boiler unavailable (boiler entity offline)"
+                )
             for z in scope_zones:
                 zid = z[CONF_ZONE_ID]
                 for code, line in self._collect_zone_warning_issues(

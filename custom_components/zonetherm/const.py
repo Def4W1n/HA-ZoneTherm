@@ -100,6 +100,55 @@ CONF_PRIMARY_VALVE = "primary_valve"
 CONF_SECONDARY_VALVE = "secondary_valve"
 CONF_BATTERY_ENTITY = "battery_entity"
 CONF_BATTERY_ENTITY_2 = "battery_entity_2"
+CONF_TEMP_BATTERY_ENTITY = "temp_battery_entity"
+
+
+def find_device_battery_entity(ent_reg, source_entity_id: str | None) -> str | None:
+    """Find an enabled battery sensor sharing the device of source_entity_id."""
+    if not source_entity_id or ent_reg is None:
+        return None
+    source_entry = ent_reg.async_get(source_entity_id)
+    if source_entry is None or not source_entry.device_id:
+        return None
+
+    from homeassistant.helpers import entity_registry as er
+
+    for candidate in er.async_entries_for_device(ent_reg, source_entry.device_id):
+        if candidate.domain != "sensor" or candidate.disabled_by is not None:
+            continue
+        dev_class = candidate.device_class or candidate.original_device_class
+        if dev_class == "battery":
+            return candidate.entity_id
+    return None
+
+
+def resolve_zone_battery_entities(hass, zone) -> tuple[list[str], list[str]]:
+    """Return (trv_battery_entities, temp_battery_entities) with device auto-discovery."""
+    if hass is None:
+        return [], []
+    from homeassistant.helpers import entity_registry as er
+
+    ent_reg = er.async_get(hass)
+    trv_batteries: list[str] = []
+    for bat_key, valve_key in (
+        (CONF_BATTERY_ENTITY, CONF_PRIMARY_VALVE),
+        (CONF_BATTERY_ENTITY_2, CONF_SECONDARY_VALVE),
+    ):
+        ent = zone.get(bat_key) or find_device_battery_entity(
+            ent_reg, zone.get(valve_key)
+        )
+        if ent and ent not in trv_batteries:
+            trv_batteries.append(ent)
+
+    temp_batteries: list[str] = []
+    explicit_temp_bat = zone.get(CONF_TEMP_BATTERY_ENTITY)
+    temp_bat = explicit_temp_bat or find_device_battery_entity(
+        ent_reg, zone.get(CONF_TEMP_ENTITY)
+    )
+    if temp_bat and (explicit_temp_bat or temp_bat not in trv_batteries):
+        temp_batteries.append(temp_bat)
+
+    return trv_batteries, temp_batteries
 CONF_HOLIDAY_ENTITY = "holiday_entity"
 CONF_HEATING_COEFFICIENT = "heating_coefficient"
 CONF_NIGHT_LOSS_RATE = "night_loss_rate"

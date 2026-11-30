@@ -55,6 +55,7 @@ from custom_components.zonetherm.const import (
     CONF_SCHEDULE_MODE,
     CONF_SEASON_ENTITY,
     CONF_SEASON_MODE,
+    CONF_TEMP_BATTERY_ENTITY,
     CONF_TEMP_CONTROL_MODE,
     CONF_TEMP_ENTITY,
     CONF_UPDATE_INTERVAL,
@@ -1038,7 +1039,7 @@ async def test_frontend_registration_storage_and_yaml_modes(
     matching = [item for item in items if item.get("url") == LOVELACE_RESOURCE_URL]
     assert len(matching) == 1
     assert matching[0]["type"] == "module"
-    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.3"
+    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.4"
 
     from pathlib import Path
 
@@ -1623,6 +1624,28 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
         suggested_object_id="obyvak_trv_battery",
         original_device_class="battery",
     )
+    temp_dev = dev_reg.async_get_or_create(
+        config_entry_id=dummy_entry.entry_id,
+        identifiers={("zigbee_test", "therm_1")},
+        name="Living Room Thermometer",
+    )
+    temp_reg = ent_reg.async_get_or_create(
+        "sensor",
+        "zigbee_test",
+        "therm_1_temp",
+        config_entry=dummy_entry,
+        device_id=temp_dev.id,
+        suggested_object_id="obyvak_temp",
+    )
+    temp_bat_reg = ent_reg.async_get_or_create(
+        "sensor",
+        "zigbee_test",
+        "therm_1_battery",
+        config_entry=dummy_entry,
+        device_id=temp_dev.id,
+        suggested_object_id="obyvak_therm_battery",
+        original_device_class="battery",
+    )
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -1698,7 +1721,7 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
         {
             SECTION_ROOM_HARDWARE: {
                 CONF_ZONE_NAME: "living_room",
-                CONF_TEMP_ENTITY: "sensor.obyvak_temp",
+                CONF_TEMP_ENTITY: temp_reg.entity_id,
                 CONF_PRIMARY_VALVE: valve_reg.entity_id,
                 CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
             },
@@ -1716,6 +1739,7 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
             SECTION_ROOM_HARDWARE: {
                 CONF_ZONE_NAME: "bedroom",
                 CONF_TEMP_ENTITY: "sensor.loznice_temp",
+                CONF_TEMP_BATTERY_ENTITY: "sensor.loznice_teplomer_baterie",
                 CONF_PRIMARY_VALVE: "number.loznice_valve",
                 "battery_entity": "sensor.loznice_baterie_1",
                 "battery_entity_2": "sensor.loznice_baterie_2",
@@ -1771,6 +1795,7 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
         == "switch.zonetherm_apt_beta_obyvaci_pokoj_holiday_mode"
     )
     assert room1_card["battery_entity"] == bat_reg.entity_id
+    assert room1_card["temp_battery_entity"] == temp_bat_reg.entity_id
     assert (
         room1_card["virtual_valve_entity"]
         == "sensor.zonetherm_apt_beta_obyvaci_pokoj_virtual_valve"
@@ -1787,6 +1812,7 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
     assert room2_card["chart_url"] == "https://grafana.local/d/bedroom"
     assert room2_card["battery_entity"] == "sensor.loznice_baterie_1"
     assert room2_card["battery_entity_2"] == "sensor.loznice_baterie_2"
+    assert room2_card["temp_battery_entity"] == "sensor.loznice_teplomer_baterie"
     assert (
         room2_card["comfort_entity"]
         == "number.zonetherm_wing_c_loznice_comfort_temp"
@@ -5567,4 +5593,261 @@ async def test_diagnostics_snapshot_redaction_and_recorder_history(
     assert keys[2:] == sorted(keys[2:])
     assert "recorder" in manifest["after_dependencies"]
     assert manifest["categories"] == ["climate.thermostats_heating"]
+
+
+async def test_boiler_unavailability_diagnostics_and_notifications(
+    hass: HomeAssistant,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Test boiler unavailable detection, diagnostics/UI exposure, and warning notification lifecycle."""
+    from custom_components.zonetherm.diagnostics import (
+        async_get_config_entry_diagnostics,
+    )
+    from custom_components.zonetherm.frontend import build_dashboard_layout
+
+    hass.config.language = "cs"
+    notify_calls: list[tuple[str, dict]] = []
+
+    async def _record_notify(call: ServiceCall) -> None:
+        notify_calls.append((call.service, dict(call.data)))
+
+    hass.services.async_register("notify", "mobile_app_home_tablet", _record_notify)
+
+    zones = [
+        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+    ]
+    entry = await _setup_integration(
+        hass, zones, dry_run=False, season_on=True, initial_temp=22.0
+    )
+    coordinator = hass.data[DOMAIN]["coordinator"]
+
+    await coordinator.async_set_notification_settings(
+        {
+            "enabled": True,
+            "scope": "house",
+            "dashboard_url": "/lovelace/topeni",
+            "house_rules": [
+                {
+                    "target_id": "service:mobile_app_home_tablet",
+                    "live_heating": False,
+                    "warnings": True,
+                    "critical": True,
+                }
+            ],
+            "apartment_rules": {},
+        }
+    )
+    await hass.async_block_till_done()
+    notify_calls.clear()
+
+    # Healthy boiler starts False everywhere
+    assert coordinator.boiler_unavailable is False
+    assert coordinator.data.boiler_unavailable is False
+    assert (
+        hass.states.get("switch.zonetherm_dry_run").attributes["boiler_unavailable"]
+        is False
+    )
+    assert build_dashboard_layout(hass)["header"]["boiler_unavailable"] is False
+
+    # Boiler goes unavailable -> raises diagnostic flag, layout, and house warning notification
+    hass.states.async_set(TEST_BOILER_ENTITY, "unavailable")
+    await hass.async_block_till_done()
+
+    assert coordinator.boiler_unavailable is True
+    assert coordinator.data.boiler_unavailable is True
+    assert (
+        hass.states.get("switch.zonetherm_dry_run").attributes["boiler_unavailable"]
+        is True
+    )
+    layout = build_dashboard_layout(hass)
+    assert layout["boiler_unavailable"] is True
+    assert layout["header"]["boiler_unavailable"] is True
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag["coordinator_snapshot"]["runtime_flags"]["boiler_unavailable"] is True
+
+    assert len(notify_calls) == 1
+    svc, payload = notify_calls[0]
+    assert svc == "mobile_app_home_tablet"
+    assert payload["data"]["tag"] == "zonetherm_warn_house"
+    assert "Kotel nedostupný" in payload["message"]
+
+    # Transitioning unavailable -> unknown keeps signature active without duplicate spam
+    hass.states.async_set(TEST_BOILER_ENTITY, "unknown")
+    await hass.async_block_till_done()
+    assert len(notify_calls) == 1
+
+    # Boiler recovers -> flag resets and warning notification clears
+    hass.states.async_set(TEST_BOILER_ENTITY, "off")
+    await hass.async_block_till_done()
+
+    assert coordinator.boiler_unavailable is False
+    assert coordinator.data.boiler_unavailable is False
+    assert build_dashboard_layout(hass)["boiler_unavailable"] is False
+    assert notify_calls[-1][1]["message"] == "clear_notification"
+    assert notify_calls[-1][1]["data"]["tag"] == "zonetherm_warn_house"
+
+
+async def test_thermometer_battery_auto_discovery_notifications_and_dedup(
+    hass: HomeAssistant,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Test thermometer battery auto-discovery, distinct warnings, hysteresis, and TRV dedup."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.zonetherm.const import resolve_zone_battery_entities
+
+    hass.config.language = "en"
+    notify_calls: list[tuple[str, dict]] = []
+
+    async def _record_notify(call: ServiceCall) -> None:
+        notify_calls.append((call.service, dict(call.data)))
+
+    hass.services.async_register("notify", "mobile_app_home_phone", _record_notify)
+
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+    dummy_entry = MockConfigEntry(domain="zigbee_test", data={})
+    dummy_entry.add_to_hass(hass)
+
+    trv_dev = dev_reg.async_get_or_create(
+        config_entry_id=dummy_entry.entry_id,
+        identifiers={("zigbee_test", "trv_study")},
+        name="Study TRV",
+    )
+    valve_reg = ent_reg.async_get_or_create(
+        "number",
+        "zigbee_test",
+        "trv_study_valve",
+        config_entry=dummy_entry,
+        device_id=trv_dev.id,
+        suggested_object_id="study_valve",
+    )
+    trv_bat_reg = ent_reg.async_get_or_create(
+        "sensor",
+        "zigbee_test",
+        "trv_study_bat",
+        config_entry=dummy_entry,
+        device_id=trv_dev.id,
+        suggested_object_id="study_trv_battery",
+        original_device_class="battery",
+    )
+    # Same-device temp sensor (for dedup test)
+    same_dev_temp = ent_reg.async_get_or_create(
+        "sensor",
+        "zigbee_test",
+        "trv_study_temp",
+        config_entry=dummy_entry,
+        device_id=trv_dev.id,
+        suggested_object_id="study_trv_internal_temp",
+    )
+
+    therm_dev = dev_reg.async_get_or_create(
+        config_entry_id=dummy_entry.entry_id,
+        identifiers={("zigbee_test", "therm_study")},
+        name="Study Thermometer",
+    )
+    therm_reg = ent_reg.async_get_or_create(
+        "sensor",
+        "zigbee_test",
+        "therm_study_temp",
+        config_entry=dummy_entry,
+        device_id=therm_dev.id,
+        suggested_object_id="study_temp",
+    )
+    therm_bat_reg = ent_reg.async_get_or_create(
+        "sensor",
+        "zigbee_test",
+        "therm_study_bat",
+        config_entry=dummy_entry,
+        device_id=therm_dev.id,
+        suggested_object_id="study_therm_battery",
+        original_device_class="battery",
+    )
+
+    # Deduplication check: if temp_entity shares the TRV device and no temp_battery_entity
+    # is explicitly set, TRV battery is not duplicated into temp_batteries.
+    dedup_trv, dedup_temp = resolve_zone_battery_entities(
+        hass,
+        {
+            CONF_PRIMARY_VALVE: valve_reg.entity_id,
+            CONF_TEMP_ENTITY: same_dev_temp.entity_id,
+        },
+    )
+    assert dedup_trv == [trv_bat_reg.entity_id]
+    assert dedup_temp == []
+
+    # Separate devices without manual battery fields -> both auto-discovered
+    zone = make_zone("study", "Study", coefficient=1.0, comfort_target=21.0, eco_target=18.0)
+    zone[CONF_TEMP_ENTITY] = therm_reg.entity_id
+    zone[CONF_PRIMARY_VALVE] = valve_reg.entity_id
+    trv_bats, temp_bats = resolve_zone_battery_entities(hass, zone)
+    assert trv_bats == [trv_bat_reg.entity_id]
+    assert temp_bats == [therm_bat_reg.entity_id]
+
+    hass.states.async_set(trv_bat_reg.entity_id, "85")
+    hass.states.async_set(therm_bat_reg.entity_id, "75")
+    hass.states.async_set(therm_reg.entity_id, "21.5")
+    hass.states.async_set(valve_reg.entity_id, "0")
+
+    await _setup_integration(
+        hass, [zone], dry_run=True, season_on=True, initial_temp=21.5
+    )
+    coordinator = hass.data[DOMAIN]["coordinator"]
+
+    tracked = coordinator._collect_tracked_entities()
+    assert trv_bat_reg.entity_id in tracked
+    assert therm_bat_reg.entity_id in tracked
+
+    await coordinator.async_set_notification_settings(
+        {
+            "enabled": True,
+            "scope": "house",
+            "dashboard_url": "/lovelace/heating",
+            "house_rules": [
+                {
+                    "target_id": "service:mobile_app_home_phone",
+                    "live_heating": False,
+                    "warnings": True,
+                    "critical": False,
+                }
+            ],
+            "apartment_rules": {},
+        }
+    )
+    await hass.async_block_till_done()
+    notify_calls.clear()
+
+    # Thermometer battery drops to 18% -> Low thermometer battery alert (distinct from TRV)
+    hass.states.async_set(therm_bat_reg.entity_id, "18")
+    await hass.async_block_till_done()
+    assert len(notify_calls) == 1
+    assert "Low thermometer battery (18 %)" in notify_calls[0][1]["message"]
+
+    # Hysteresis deadband (22%) keeps alert without spamming
+    hass.states.async_set(therm_bat_reg.entity_id, "22")
+    await hass.async_block_till_done()
+    assert len(notify_calls) == 1
+
+    # Drops to critical 8% -> escalates cleanly
+    hass.states.async_set(therm_bat_reg.entity_id, "8")
+    await hass.async_block_till_done()
+    assert len(notify_calls) == 2
+    assert "Critically low thermometer battery (8 %)" in notify_calls[1][1]["message"]
+
+    # Simultaneously TRV battery drops to 16% -> bundled warning shows BOTH TRV and thermometer
+    hass.states.async_set(trv_bat_reg.entity_id, "16")
+    await hass.async_block_till_done()
+    assert len(notify_calls) == 3
+    bundled = notify_calls[2][1]["message"]
+    assert "Low TRV battery (16 %)" in bundled
+    assert "Critically low thermometer battery (8 %)" in bundled
+
+    # Recovering thermometer only leaves TRV battery warning; recovering TRV clears tag
+    hass.states.async_set(therm_bat_reg.entity_id, "50")
+    await hass.async_block_till_done()
+    assert len(notify_calls) == 3  # remaining issue subset doesn't re-notify
+
+    hass.states.async_set(trv_bat_reg.entity_id, "60")
+    await hass.async_block_till_done()
+    assert notify_calls[-1][1]["message"] == "clear_notification"
+
 

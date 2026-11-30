@@ -38,6 +38,7 @@ from .const import (
     CONF_SEASON_ENTITY,
     CONF_SEASON_MODE,
     CONF_SECONDARY_VALVE,
+    CONF_TEMP_BATTERY_ENTITY,
     CONF_TEMP_CONTROL_MODE,
     CONF_TEMP_ENTITY,
     CONF_ZONE_ID,
@@ -63,6 +64,7 @@ from .const import (
     TEMP_CONTROL_APARTMENT,
     TEMP_CONTROL_CUSTOM,
     TEMP_CONTROL_ROOM,
+    find_device_battery_entity,
 )
 from .coordinator import get_entry_zones, parse_time_hhmm
 from .notifications import (
@@ -74,27 +76,8 @@ import voluptuous as vol
 _LOGGER = logging.getLogger(__name__)
 
 FRONTEND_SCRIPT_URL = "/zonetherm/zonetherm-cards.js"
-FRONTEND_VERSION = "0.34.3"
+FRONTEND_VERSION = "0.34.4"
 LOVELACE_RESOURCE_URL = f"{FRONTEND_SCRIPT_URL}?v={FRONTEND_VERSION}"
-
-
-def _find_battery_entity(
-    ent_reg: er.EntityRegistry, valve_entity_id: str | None
-) -> str | None:
-    """Find an accompanying battery sensor sharing the same device as a TRV valve."""
-    if not valve_entity_id:
-        return None
-    valve_entry = ent_reg.async_get(valve_entity_id)
-    if valve_entry is None or not valve_entry.device_id:
-        return None
-
-    for candidate in er.async_entries_for_device(ent_reg, valve_entry.device_id):
-        if candidate.domain != "sensor" or candidate.disabled_by is not None:
-            continue
-        dev_class = candidate.device_class or candidate.original_device_class
-        if dev_class == "battery":
-            return candidate.entity_id
-    return None
 
 
 def _build_room_card_config(
@@ -153,14 +136,23 @@ def _build_room_card_config(
 
     if bat1 := (
         zone.get(CONF_BATTERY_ENTITY)
-        or _find_battery_entity(ent_reg, zone.get(CONF_PRIMARY_VALVE))
+        or find_device_battery_entity(ent_reg, zone.get(CONF_PRIMARY_VALVE))
     ):
         card["battery_entity"] = bat1
     if bat2 := (
         zone.get(CONF_BATTERY_ENTITY_2)
-        or _find_battery_entity(ent_reg, zone.get(CONF_SECONDARY_VALVE))
+        or find_device_battery_entity(ent_reg, zone.get(CONF_SECONDARY_VALVE))
     ):
         card["battery_entity_2"] = bat2
+    if temp_bat := (
+        zone.get(CONF_TEMP_BATTERY_ENTITY)
+        or find_device_battery_entity(ent_reg, zone.get(CONF_TEMP_ENTITY))
+    ):
+        if zone.get(CONF_TEMP_BATTERY_ENTITY) or (
+            temp_bat != card.get("battery_entity")
+            and temp_bat != card.get("battery_entity_2")
+        ):
+            card["temp_battery_entity"] = temp_bat
 
     if boiler := global_data.get(CONF_BOILER_ENTITY):
         card["boiler_entity"] = boiler
@@ -267,6 +259,7 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     boiler_hold_remaining = (
         coordinator.boiler_hold_remaining_seconds if coordinator else 0
     )
+    boiler_unavailable = coordinator.boiler_unavailable if coordinator else False
     flow_protection_active = (
         coordinator.flow_protection_active if coordinator else False
     )
@@ -399,6 +392,7 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     ]
     header_config["boiler_hold_reason"] = boiler_hold_reason
     header_config["boiler_hold_remaining_seconds"] = boiler_hold_remaining
+    header_config["boiler_unavailable"] = boiler_unavailable
     header_config["flow_protection_active"] = flow_protection_active
     header_config["total_valve_open_percent"] = total_valve_open_percent
     header_config["auto_learn_enabled"] = auto_learn_enabled
@@ -423,6 +417,7 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
         "unassigned_rooms": unassigned_rooms,
         "boiler_hold_reason": boiler_hold_reason,
         "boiler_hold_remaining_seconds": boiler_hold_remaining,
+        "boiler_unavailable": boiler_unavailable,
         "flow_protection_active": flow_protection_active,
         "total_valve_open_percent": total_valve_open_percent,
         "auto_learn_enabled": auto_learn_enabled,

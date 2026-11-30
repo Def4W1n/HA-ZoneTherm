@@ -72,6 +72,7 @@ from .const import (
     CONF_SEASON_ENTITY,
     CONF_SEASON_MODE,
     CONF_SECONDARY_VALVE,
+    CONF_TEMP_BATTERY_ENTITY,
     CONF_TEMP_CONTROL_MODE,
     CONF_TEMP_ENTITY,
     CONF_UPDATE_INTERVAL,
@@ -87,6 +88,7 @@ from .const import (
     DEFAULT_ANTI_FREEZE_TEMP,
     DEFAULT_ANTI_SEIZE_ENABLED,
     DEFAULT_AUTO_LEARN_ENABLED,
+    resolve_zone_battery_entities,
     DEFAULT_BOILER_HEARTBEAT_MINUTES,
     DEFAULT_BOILER_RELAY_MODE,
     DEFAULT_BOOST_DURATION_MINUTES,
@@ -213,6 +215,7 @@ class HeatingData:
     outdoor_factor: float = 1.0
     boiler_hold_reason: str | None = None
     boiler_hold_remaining_seconds: int = 0
+    boiler_unavailable: bool = False
     flow_protection_active: bool = False
     total_valve_open_percent: int = 0
     auto_learn_enabled: bool = DEFAULT_AUTO_LEARN_ENABLED
@@ -548,6 +551,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         zone_states: dict[str, ZoneRuntimeState],
         planned_valves: dict[str, int],
         boiler_running_now: bool,
+        boiler_unavailable: bool = False,
         now_utc: datetime,
     ) -> None:
         """Evaluate and dispatch live heating, warnings, and critical notifications."""
@@ -581,6 +585,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             window_unavail_map={
                 zid: st.window_sensor_unavailable for zid, st in zone_states.items()
             },
+            boiler_unavailable=boiler_unavailable,
             now_utc=now_utc,
         )
 
@@ -1200,6 +1205,11 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         return self._boiler_hold_remaining_seconds
 
     @property
+    def boiler_unavailable(self) -> bool:
+        """Return True if the configured boiler entity is missing, unavailable, or unknown."""
+        return self._is_entity_unavailable(self.global_data.get(CONF_BOILER_ENTITY))
+
+    @property
     def flow_protection_active(self) -> bool:
         """Return True if hydraulic minimum valve opening boost is active."""
         return self._flow_protection_active
@@ -1627,6 +1637,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         for zone in self.zones_config:
             for key in (
                 CONF_TEMP_ENTITY,
+                CONF_TEMP_BATTERY_ENTITY,
                 CONF_COMFORT_TEMP_ENTITY,
                 CONF_ECO_TEMP_ENTITY,
                 CONF_HOLIDAY_ENTITY,
@@ -1636,6 +1647,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             ):
                 if entity_id := zone.get(key):
                     entities.add(entity_id)
+            trv_bats, temp_bats = resolve_zone_battery_entities(self.hass, zone)
+            for entity_id in (*trv_bats, *temp_bats):
+                entities.add(entity_id)
             for key in (CONF_COMFORT_TARGET, CONF_ECO_TARGET):
                 val = zone.get(key)
                 if isinstance(val, str) and "." in val:
@@ -2415,12 +2429,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         if self.dry_run
                         else self._read_bool(data_cfg.get(CONF_BOILER_ENTITY)) is True
                     ),
+                    boiler_unavailable=self.boiler_unavailable,
                     now_utc=now_utc,
                 )
                 return HeatingData(
                     zones=zone_states_frz,
                     boiler_hold_reason=self._boiler_hold_reason,
                     boiler_hold_remaining_seconds=self._boiler_hold_remaining_seconds,
+                    boiler_unavailable=self.boiler_unavailable,
                     flow_protection_active=self._flow_protection_active,
                     total_valve_open_percent=total_open,
                     auto_learn_enabled=self.auto_learn_enabled,
@@ -2483,10 +2499,12 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 zone_states=zone_states,
                 planned_valves={z[CONF_ZONE_ID]: target_summer_pos for z in zones},
                 boiler_running_now=False,
+                boiler_unavailable=self.boiler_unavailable,
                 now_utc=now_utc,
             )
             return HeatingData(
                 zones=zone_states,
+                boiler_unavailable=self.boiler_unavailable,
                 total_valve_open_percent=total_open,
                 schedule_mode=self.schedule_mode,
                 house_mode=house_summary,
@@ -2851,6 +2869,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             zone_states=zone_states,
             planned_valves=final_planned_valves,
             boiler_running_now=boiler_running_final,
+            boiler_unavailable=self.boiler_unavailable,
             now_utc=now_utc,
         )
         return HeatingData(
@@ -2859,6 +2878,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             outdoor_factor=outdoor_factor,
             boiler_hold_reason=self._boiler_hold_reason,
             boiler_hold_remaining_seconds=self._boiler_hold_remaining_seconds,
+            boiler_unavailable=self.boiler_unavailable,
             flow_protection_active=self._flow_protection_active,
             total_valve_open_percent=self._total_valve_open_percent,
             auto_learn_enabled=self.auto_learn_enabled,

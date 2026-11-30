@@ -146,6 +146,7 @@ class ZoneThermDryRunSwitch(
             "simulated_hour": self.coordinator.simulated_hour,
             "boiler_hold_reason": self.coordinator.boiler_hold_reason,
             "boiler_hold_remaining_seconds": self.coordinator.boiler_hold_remaining_seconds,
+            "boiler_unavailable": self.coordinator.boiler_unavailable,
             "flow_protection_active": self.coordinator.flow_protection_active,
             "total_valve_open_percent": self.coordinator.total_valve_open_percent,
         }

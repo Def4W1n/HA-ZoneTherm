@@ -86,6 +86,7 @@ from .const import (
     CONF_SEASON_ENTITY,
     CONF_SEASON_MODE,
     CONF_SECONDARY_VALVE,
+    CONF_TEMP_BATTERY_ENTITY,
     CONF_TEMP_CONTROL_MODE,
     CONF_TEMP_ENTITY,
     CONF_UPDATE_INTERVAL,
@@ -271,6 +272,7 @@ _ROOM_SECTION_KEYS: dict[str, tuple[str, ...]] = {
         CONF_ZONE_NAME,
         CONF_ICON,
         CONF_TEMP_ENTITY,
+        CONF_TEMP_BATTERY_ENTITY,
         CONF_PRIMARY_VALVE,
         CONF_BATTERY_ENTITY,
         CONF_SECONDARY_VALVE,
@@ -980,6 +982,9 @@ def _room_base_schema(
         ),
         vol.Required(CONF_TEMP_ENTITY): EntitySelector(
             EntitySelectorConfig(domain="sensor")
+        ),
+        vol.Optional(CONF_TEMP_BATTERY_ENTITY): EntitySelector(
+            EntitySelectorConfig(domain="sensor", device_class="battery")
         ),
         vol.Required(CONF_PRIMARY_VALVE): EntitySelector(
             EntitySelectorConfig(domain="number")
