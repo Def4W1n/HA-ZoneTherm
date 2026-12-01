@@ -63,10 +63,16 @@
           "thermal_model": {
             "name": "Tepelný model a automatické učení",
             "data": {
-              "auto_learn_enabled": "Automatické učení tepelných parametrů"
+              "auto_learn_enabled": "Automatické učení tepelných parametrů",
+              "maintenance_valve_position": "Udržovací otevření hlavice po dotopení (%)",
+              "day_overheat_offset": "Denní pojistka přetopení nad cíl (°C)",
+              "full_open_demand": "Deficit pro plné 95% otevření ventilu (°C)"
             },
             "data_description": {
-              "auto_learn_enabled": "Automaticky kalibruje náročnost vytápění a noční tepelnou ztrátu každé místnosti z reálných cyklů. Při zapnutí uzamkne jejich ruční úpravy."
+              "auto_learn_enabled": "Automaticky kalibruje náročnost vytápění a noční tepelnou ztrátu každé místnosti z reálných cyklů. Při zapnutí uzamkne jejich ruční úpravy.",
+              "maintenance_valve_position": "Poloha, na kterou se hlavice po dosažení cílové teploty stáhne místo zavření na 0 %, pokud kotel dál topí jiným místnostem (výchozí: 15 %, 0 = zavírat na 0 %). Brání cyklování a znovu otevře až po poklesu pod cíl − delta_on.",
+              "day_overheat_offset": "O kolik °C smí teplota přestoupit aktuální cílovou teplotu místnosti, než se udržovací otevření zcela zavře na 0 % (výchozí: 0,5 °C). Znovu otevře až po poklesu pod cíl − delta_on.",
+              "full_open_demand": "Minimální jmenovatel při poměrných výpočtech otevření (výchozí: 0,5). Zabraňuje tomu, aby drobný pokles o 0,1 °C bez jiných chladných pokojů vystřelil ventil na 95 %."
             }
           },
           "ventilation_defaults": {
@@ -749,10 +755,16 @@
           "thermal_model": {
             "name": "Tepelný model a automatické učení",
             "data": {
-              "auto_learn_enabled": "Automatické učení tepelných parametrů"
+              "auto_learn_enabled": "Automatické učení tepelných parametrů",
+              "maintenance_valve_position": "Udržovací otevření hlavice po dotopení (%)",
+              "day_overheat_offset": "Denní pojistka přetopení nad cíl (°C)",
+              "full_open_demand": "Deficit pro plné 95% otevření ventilu (°C)"
             },
             "data_description": {
-              "auto_learn_enabled": "Automaticky kalibruje náročnost vytápění a noční tepelnou ztrátu každé místnosti z reálných cyklů. Při zapnutí uzamkne jejich ruční úpravy."
+              "auto_learn_enabled": "Automaticky kalibruje náročnost vytápění a noční tepelnou ztrátu každé místnosti z reálných cyklů. Při zapnutí uzamkne jejich ruční úpravy.",
+              "maintenance_valve_position": "Poloha, na kterou se hlavice po dosažení cílové teploty stáhne místo zavření na 0 %, pokud kotel dál topí jiným místnostem (výchozí: 15 %, 0 = zavírat na 0 %). Brání cyklování a znovu otevře až po poklesu pod cíl − delta_on.",
+              "day_overheat_offset": "O kolik °C smí teplota přestoupit aktuální cílovou teplotu místnosti, než se udržovací otevření zcela zavře na 0 % (výchozí: 0,5 °C). Znovu otevře až po poklesu pod cíl − delta_on.",
+              "full_open_demand": "Minimální jmenovatel při poměrných výpočtech otevření (výchozí: 0,5). Zabraňuje tomu, aby drobný pokles o 0,1 °C bez jiných chladných pokojů vystřelil ventil na 95 %."
             }
           },
           "ventilation_defaults": {

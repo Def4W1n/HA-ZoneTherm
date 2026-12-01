@@ -47,6 +47,7 @@ from .const import (
     CONF_BOILER_RELAY_MODE,
     CONF_COMFORT_TARGET,
     CONF_COMFORT_TEMP_ENTITY,
+    CONF_DAY_OVERHEAT_OFFSET,
     CONF_DELTA_OFF,
     CONF_DELTA_ON,
     CONF_DRY_RUN,
@@ -54,8 +55,10 @@ from .const import (
     CONF_ECO_TEMP_ENTITY,
     CONF_ENTRY_TYPE,
     CONF_EXTERNAL_SCHEDULE_ENTITY,
+    CONF_FULL_OPEN_DEMAND,
     CONF_HEATING_COEFFICIENT,
     CONF_HOLIDAY_ENTITY,
+    CONF_MAINTENANCE_VALVE_POSITION,
     CONF_MIN_BOILER_OFF_MINUTES,
     CONF_MIN_BOILER_RUN_MINUTES,
     CONF_MIN_TOTAL_VALVE_OPEN,
@@ -96,11 +99,14 @@ from .const import (
     DEFAULT_BOOST_DURATION_MINUTES,
     DEFAULT_BOOST_TEMP_OFFSET,
     DEFAULT_COMFORT_TARGET,
+    DEFAULT_DAY_OVERHEAT_OFFSET,
     DEFAULT_DELTA_OFF,
     DEFAULT_DELTA_ON,
     DEFAULT_DRY_RUN,
     DEFAULT_ECO_TARGET,
+    DEFAULT_FULL_OPEN_DEMAND,
     DEFAULT_HEATING_COEFFICIENT,
+    DEFAULT_MAINTENANCE_VALVE_POSITION,
     DEFAULT_MIN_BOILER_OFF_MINUTES,
     DEFAULT_MIN_BOILER_RUN_MINUTES,
     DEFAULT_MIN_TOTAL_VALVE_OPEN,
@@ -121,6 +127,9 @@ from .const import (
     MAX_ANTI_FREEZE_TEMP,
     MAX_BOILER_HEARTBEAT_MINUTES,
     MAX_COEFFICIENT,
+    MAX_DAY_OVERHEAT_OFFSET,
+    MAX_FULL_OPEN_DEMAND,
+    MAX_MAINTENANCE_VALVE_POSITION,
     MAX_MIN_BOILER_OFF_MINUTES,
     MAX_MIN_BOILER_RUN_MINUTES,
     MAX_MIN_TOTAL_VALVE_OPEN,
@@ -133,6 +142,9 @@ from .const import (
     MIN_ANTI_FREEZE_TEMP,
     MIN_BOILER_HEARTBEAT_MINUTES,
     MIN_COEFFICIENT,
+    MIN_DAY_OVERHEAT_OFFSET,
+    MIN_FULL_OPEN_DEMAND,
+    MIN_MAINTENANCE_VALVE_POSITION,
     MIN_NIGHT_LOSS_RATE,
     MIN_NIGHT_OVERHEAT_OFFSET,
     MIN_POST_VENTILATION_DELAY,
@@ -289,21 +301,23 @@ def window_duration_hours(start_minutes: int, end_minutes: int) -> float:
     return (diff / 60.0) if diff > 0 else NIGHT_HOURS
 
 
-def calculate_proportional_valves(weighted_demands: dict[str, float]) -> dict[str, int]:
+def calculate_proportional_valves(
+    weighted_demands: dict[str, float],
+    full_open_demand: float = DEFAULT_FULL_OPEN_DEMAND,
+) -> dict[str, int]:
     """Calculate proportional valve positions (0 or 25-95% in steps of 5)."""
     positive = {zid: val for zid, val in weighted_demands.items() if val > 0.0}
     if not positive:
         return {zid: 0 for zid in weighted_demands}
 
     h_max = max(positive.values())
+    scale = max(h_max, max(0.1, float(full_open_demand)))
     result: dict[str, int] = {}
     for zid, demand in weighted_demands.items():
         if demand <= 0.0:
             result[zid] = 0
-        elif abs(demand - h_max) < 1e-12:
-            result[zid] = MAX_VALVE_POSITION
         else:
-            raw = (demand / h_max) * MAX_VALVE_POSITION
+            raw = (demand / scale) * MAX_VALVE_POSITION
             rounded = int(round(raw / VALVE_STEP) * VALVE_STEP)
             result[zid] = max(MIN_VALVE_POSITION, min(MAX_VALVE_POSITION, rounded))
     return result
@@ -374,6 +388,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         self._night_predicted_temps: dict[str, float | None] = {}
         self._night_target_valves: dict[str, int] = {}
         self._night_overheat_closed_zones: set[str] = set()
+        self._day_overheat_closed_zones: set[str] = set()
         self._desired_zone_valves: dict[str, int] = {}
         self._last_valve_command_at: dict[str, datetime] = {}
         self._last_trv_command_monotonic: float | None = None
@@ -478,6 +493,45 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         return max(
             MIN_NIGHT_OVERHEAT_OFFSET, min(MAX_NIGHT_OVERHEAT_OFFSET, round(val, 1))
         )
+
+    @property
+    def maintenance_valve_position(self) -> int:
+        """Return configured daytime maintenance valve opening (%) after reaching target."""
+        raw = self.global_data.get(
+            CONF_MAINTENANCE_VALVE_POSITION, DEFAULT_MAINTENANCE_VALVE_POSITION
+        )
+        try:
+            val = int(round(float(raw)))
+        except (TypeError, ValueError):
+            return DEFAULT_MAINTENANCE_VALVE_POSITION
+        return max(
+            MIN_MAINTENANCE_VALVE_POSITION,
+            min(MAX_MAINTENANCE_VALVE_POSITION, val),
+        )
+
+    @property
+    def day_overheat_offset(self) -> float:
+        """Return configured daytime overheat shutoff margin above target (°C)."""
+        raw = self.global_data.get(
+            CONF_DAY_OVERHEAT_OFFSET, DEFAULT_DAY_OVERHEAT_OFFSET
+        )
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return DEFAULT_DAY_OVERHEAT_OFFSET
+        return max(
+            MIN_DAY_OVERHEAT_OFFSET, min(MAX_DAY_OVERHEAT_OFFSET, round(val, 1))
+        )
+
+    @property
+    def full_open_demand(self) -> float:
+        """Return minimum weighted deficit denominator for full 95% valve opening."""
+        raw = self.global_data.get(CONF_FULL_OPEN_DEMAND, DEFAULT_FULL_OPEN_DEMAND)
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return DEFAULT_FULL_OPEN_DEMAND
+        return max(MIN_FULL_OPEN_DEMAND, min(MAX_FULL_OPEN_DEMAND, round(val, 1)))
 
     @property
     def schedule_mode(self) -> str:
@@ -2393,6 +2447,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             self._desired_zone_valves.pop(stale_zid, None)
             self._last_valve_command_at.pop(stale_zid, None)
             self._clear_zone_night_tracking(stale_zid)
+        self._day_overheat_closed_zones.intersection_update(zone_ids_present)
         data_cfg = self.global_data
         season_on = self._resolve_season_on()
 
@@ -2411,6 +2466,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             self._night_predicted_temps.clear()
             self._night_target_valves.clear()
             self._night_overheat_closed_zones.clear()
+            self._day_overheat_closed_zones.clear()
             self._night_avg_outdoor_temp = None
             self._night_outdoor_factor = None
             self._cycle_peak_temps.clear()
@@ -2753,8 +2809,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 hungry_map[zid] = current_temp < (target_temp - self.delta_on)
 
         # 3. Continuous proportional valve calculation (Boost isolated from normal room h_max)
-        normal_valves = calculate_proportional_valves(normal_demands)
-        boost_valves = calculate_proportional_valves(boost_demands)
+        full_open = self.full_open_demand
+        normal_valves = calculate_proportional_valves(normal_demands, full_open)
+        boost_valves = calculate_proportional_valves(boost_demands, full_open)
         virtual_valves = {
             zid: (
                 boost_valves.get(zid, 0)
@@ -3178,6 +3235,10 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 or post_vent_map[zid]
                 or temp_drop_vent_map[zid]
                 or valve_pct < MIN_VALVE_POSITION
+                or (
+                    self.maintenance_valve_position > 0
+                    and valve_pct <= self.maintenance_valve_position
+                )
             ):
                 self._heat_sample_windows.pop(zid, None)
                 continue
@@ -3259,7 +3320,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             morning_demands[zid] = (
                 (morning_diff * coeff) if morning_diff > 0.0 else 0.0
             )
-        return calculate_proportional_valves(morning_demands)
+        return calculate_proportional_valves(morning_demands, self.full_open_demand)
 
     async def _async_apply_flow_safeguard(
         self,
@@ -3372,6 +3433,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             ]
             dur_h = group_hours[gid]
             overheat_offset = self.night_overheat_offset
+            for zone in locked_zones:
+                self._day_overheat_closed_zones.discard(zone[CONF_ZONE_ID])
             if gid not in self._night_locked_groups:
                 self._night_locked_groups.add(gid)
                 self._cycle_peak_temps.clear()
@@ -3582,6 +3645,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     if self.dry_run
                     else self._read_float(zone.get(CONF_PRIMARY_VALVE))
                 )
+                maint_pos = self.maintenance_valve_position
+                overheat_limit = target_temp + self.day_overheat_offset
 
                 peak: float | None = None
                 if current_temp is not None:
@@ -3593,27 +3658,79 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     )
                     self._cycle_peak_temps[zid] = peak
 
-                if (
-                    new_virtual == 0
-                    and current_temp is not None
-                    and current_temp >= target_temp - self.delta_off - 1e-9
-                ):
+                if current_temp is not None and current_temp >= overheat_limit - 1e-9:
+                    self._day_overheat_closed_zones.add(zid)
                     await self._async_write_zone_valve(
                         zone, 0, planned_valves, now_utc=now
                     )
                     continue
 
+                if zid in self._day_overheat_closed_zones:
+                    if (
+                        not boost_active_map.get(zid)
+                        and current_temp is not None
+                        and current_temp >= target_temp - self.delta_on - 1e-9
+                    ):
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now
+                        )
+                        continue
+                    self._day_overheat_closed_zones.discard(zid)
+
                 if (
-                    current_physical is not None
-                    and round(current_physical) == 0
-                    and new_virtual > 0
+                    new_virtual == 0
+                    and current_temp is not None
+                    and current_temp >= target_temp - self.delta_off - 1e-9
                 ):
-                    await self._async_write_zone_valve(
-                        zone, new_virtual, planned_valves, now_utc=now
+                    target_hold = (
+                        maint_pos
+                        if maint_pos > 0
+                        and (
+                            (current_physical is not None and round(current_physical) > 0)
+                            or zid in self._active_cycle_zones
+                        )
+                        else 0
                     )
-                    if current_temp is not None:
-                        self._cycle_peak_temps[zid] = current_temp
+                    await self._async_write_zone_valve(
+                        zone, target_hold, planned_valves, now_utc=now
+                    )
                     continue
+
+                if new_virtual > 0:
+                    if current_temp is not None:
+                        phys_round = (
+                            round(current_physical)
+                            if current_physical is not None
+                            else 0
+                        )
+                        was_closed_or_holding = (
+                            phys_round == 0
+                            or (
+                                maint_pos > 0
+                                and phys_round <= maint_pos
+                                and self._desired_zone_valves.get(zid, 0) <= maint_pos
+                                and zid not in self._flow_boosted_zones
+                            )
+                        )
+                        if was_closed_or_holding:
+                            if (
+                                boost_active_map.get(zid)
+                                or current_temp < target_temp - self.delta_on - 1e-9
+                                or (
+                                    phys_round == 0
+                                    and zid in self._active_cycle_zones
+                                )
+                            ):
+                                await self._async_write_zone_valve(
+                                    zone, new_virtual, planned_valves, now_utc=now
+                                )
+                                self._cycle_peak_temps[zid] = current_temp
+                                continue
+                    elif current_physical is not None and round(current_physical) == 0:
+                        await self._async_write_zone_valve(
+                            zone, new_virtual, planned_valves, now_utc=now
+                        )
+                        continue
 
                 if (
                     boost_active_map.get(zid)
@@ -3680,6 +3797,28 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                             zone, 0, planned_valves, now_utc=now
                         )
                         continue
+                    current_temp, _, _, target_temp, _, _ = zone_metrics[zid]
+                    overheat_limit = target_temp + self.day_overheat_offset
+                    if (
+                        current_temp is not None
+                        and current_temp >= overheat_limit - 1e-9
+                    ):
+                        self._day_overheat_closed_zones.add(zid)
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now
+                        )
+                        continue
+                    if zid in self._day_overheat_closed_zones:
+                        if (
+                            not boost_active_map.get(zid)
+                            and current_temp is not None
+                            and current_temp >= target_temp - self.delta_on - 1e-9
+                        ):
+                            await self._async_write_zone_valve(
+                                zone, 0, planned_valves, now_utc=now
+                            )
+                            continue
+                        self._day_overheat_closed_zones.discard(zid)
                     diff = diffs.get(zid)
                     if diff is not None and diff > 0.0:
                         await self._async_write_zone_valve(
@@ -3689,8 +3828,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                             now_utc=now,
                         )
                     else:
+                        current_phys = self._current_zone_valve(zone)
+                        hold_pos = (
+                            self.maintenance_valve_position
+                            if self.maintenance_valve_position > 0 and current_phys > 0
+                            else 0
+                        )
                         await self._async_write_zone_valve(
-                            zone, 0, planned_valves, now_utc=now
+                            zone, hold_pos, planned_valves, now_utc=now
                         )
                 self._schedule_boiler_start()
             else:

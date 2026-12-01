@@ -60,6 +60,7 @@ from .const import (
     CONF_CHART_URL,
     CONF_COMFORT_TARGET,
     CONF_COMFORT_TEMP_ENTITY,
+    CONF_DAY_OVERHEAT_OFFSET,
     CONF_DELTA_OFF,
     CONF_DELTA_ON,
     CONF_DRY_RUN,
@@ -67,8 +68,10 @@ from .const import (
     CONF_ECO_TEMP_ENTITY,
     CONF_ENTRY_TYPE,
     CONF_EXTERNAL_SCHEDULE_ENTITY,
+    CONF_FULL_OPEN_DEMAND,
     CONF_HEATING_COEFFICIENT,
     CONF_ICON,
+    CONF_MAINTENANCE_VALVE_POSITION,
     CONF_MIN_BOILER_OFF_MINUTES,
     CONF_MIN_BOILER_RUN_MINUTES,
     CONF_MIN_TOTAL_VALVE_OPEN,
@@ -107,11 +110,14 @@ from .const import (
     DEFAULT_BOILER_HEARTBEAT_MINUTES,
     DEFAULT_BOILER_RELAY_MODE,
     DEFAULT_COMFORT_TARGET,
+    DEFAULT_DAY_OVERHEAT_OFFSET,
     DEFAULT_DELTA_OFF,
     DEFAULT_DELTA_ON,
     DEFAULT_DRY_RUN,
     DEFAULT_ECO_TARGET,
+    DEFAULT_FULL_OPEN_DEMAND,
     DEFAULT_HEATING_COEFFICIENT,
+    DEFAULT_MAINTENANCE_VALVE_POSITION,
     DEFAULT_MIN_BOILER_OFF_MINUTES,
     DEFAULT_MIN_BOILER_RUN_MINUTES,
     DEFAULT_MIN_TOTAL_VALVE_OPEN,
@@ -134,7 +140,10 @@ from .const import (
     MAX_ANTI_FREEZE_TEMP,
     MAX_BOILER_HEARTBEAT_MINUTES,
     MAX_COEFFICIENT,
+    MAX_DAY_OVERHEAT_OFFSET,
     MAX_DELTA,
+    MAX_FULL_OPEN_DEMAND,
+    MAX_MAINTENANCE_VALVE_POSITION,
     MAX_MIN_BOILER_OFF_MINUTES,
     MAX_MIN_BOILER_RUN_MINUTES,
     MAX_MIN_TOTAL_VALVE_OPEN,
@@ -147,7 +156,10 @@ from .const import (
     MIN_ANTI_FREEZE_TEMP,
     MIN_BOILER_HEARTBEAT_MINUTES,
     MIN_COEFFICIENT,
+    MIN_DAY_OVERHEAT_OFFSET,
     MIN_DELTA,
+    MIN_FULL_OPEN_DEMAND,
+    MIN_MAINTENANCE_VALVE_POSITION,
     MIN_NIGHT_LOSS_RATE,
     MIN_NIGHT_OVERHEAT_OFFSET,
     MIN_POST_VENTILATION_DELAY,
@@ -185,7 +197,10 @@ from .const import (
     SECTION_WEEKLY_SCHEDULE,
     STEP_ANTI_FREEZE_TEMP,
     STEP_COEFFICIENT,
+    STEP_DAY_OVERHEAT_OFFSET,
     STEP_DELTA,
+    STEP_FULL_OPEN_DEMAND,
+    STEP_MAINTENANCE_VALVE_POSITION,
     STEP_MIN_TOTAL_VALVE_OPEN,
     STEP_NIGHT_LOSS_RATE,
     STEP_NIGHT_OVERHEAT_OFFSET,
@@ -237,6 +252,9 @@ _GLOBAL_SECTION_KEYS: dict[str, tuple[str, ...]] = {
     ),
     SECTION_THERMAL_MODEL: (
         CONF_AUTO_LEARN_ENABLED,
+        CONF_MAINTENANCE_VALVE_POSITION,
+        CONF_DAY_OVERHEAT_OFFSET,
+        CONF_FULL_OPEN_DEMAND,
     ),
     SECTION_VENTILATION_DEFAULTS: (
         CONF_VENTILATION_TEMP_DROP,
@@ -493,6 +511,42 @@ def _global_schema(*, include_notification_controls: bool = False) -> vol.Schema
                         CONF_AUTO_LEARN_ENABLED,
                         default=DEFAULT_AUTO_LEARN_ENABLED,
                     ): BooleanSelector(),
+                    vol.Optional(
+                        CONF_MAINTENANCE_VALVE_POSITION,
+                        default=DEFAULT_MAINTENANCE_VALVE_POSITION,
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_MAINTENANCE_VALVE_POSITION,
+                            max=MAX_MAINTENANCE_VALVE_POSITION,
+                            step=STEP_MAINTENANCE_VALVE_POSITION,
+                            unit_of_measurement="%",
+                            mode=NumberSelectorMode.BOX,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_DAY_OVERHEAT_OFFSET,
+                        default=DEFAULT_DAY_OVERHEAT_OFFSET,
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_DAY_OVERHEAT_OFFSET,
+                            max=MAX_DAY_OVERHEAT_OFFSET,
+                            step=STEP_DAY_OVERHEAT_OFFSET,
+                            unit_of_measurement="°C",
+                            mode=NumberSelectorMode.BOX,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_FULL_OPEN_DEMAND,
+                        default=DEFAULT_FULL_OPEN_DEMAND,
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_FULL_OPEN_DEMAND,
+                            max=MAX_FULL_OPEN_DEMAND,
+                            step=STEP_FULL_OPEN_DEMAND,
+                            unit_of_measurement="°C",
+                            mode=NumberSelectorMode.BOX,
+                        )
+                    ),
                 }
             ),
             SectionConfig(collapsed=True),
@@ -717,6 +771,7 @@ def _normalize_global_data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_MIN_BOILER_RUN_MINUTES,
         CONF_MIN_BOILER_OFF_MINUTES,
         CONF_MIN_TOTAL_VALVE_OPEN,
+        CONF_MAINTENANCE_VALVE_POSITION,
         CONF_BOILER_HEARTBEAT_MINUTES,
     ):
         if int_key in cleaned:
@@ -725,6 +780,8 @@ def _normalize_global_data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_VENTILATION_TEMP_DROP,
         CONF_ANTI_FREEZE_TEMP,
         CONF_NIGHT_OVERHEAT_OFFSET,
+        CONF_DAY_OVERHEAT_OFFSET,
+        CONF_FULL_OPEN_DEMAND,
         CONF_DELTA_ON,
         CONF_DELTA_OFF,
     ):

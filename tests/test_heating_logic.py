@@ -325,7 +325,7 @@ async def test_valve_lock_while_boiler_running(
     assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
     service_recorder.clear()
 
-    # Kitchen finishes heating -> only Kitchen closes to 0%, open valves stay locked
+    # Kitchen finishes heating -> Kitchen drops to maintenance hold (15%), other open valves stay locked
     hass.states.async_set("sensor.kitchen_temp", "21.0")
     await hass.async_block_till_done()
 
@@ -333,7 +333,7 @@ async def test_valve_lock_while_boiler_running(
         hass.states.get("sensor.zonetherm_living_room_virtual_valve").state
         == "95"
     )
-    assert hass.states.get("number.kitchen_valve_position").state == "0"
+    assert hass.states.get("number.kitchen_valve_position").state == "15"
     assert hass.states.get("number.living_room_valve_position").state == "85"
     assert hass.states.get("number.living_room_valve_position_2").state == "85"
     assert hass.states.get("number.bedroom_valve_position").state == "50"
@@ -342,7 +342,7 @@ async def test_valve_lock_while_boiler_running(
     assert [c.data["entity_id"] for c in service_recorder.number_set_calls] == [
         "number.kitchen_valve_position"
     ]
-    assert service_recorder.number_set_calls[0].data["value"] == 0
+    assert service_recorder.number_set_calls[0].data["value"] == 15
 
 
 async def test_ventilation_unlocks_and_opens_valve(
@@ -1002,10 +1002,15 @@ async def test_boiler_stop_new_demand_live_entities_and_input_number(
     )
     hass.states.async_set("sensor.bedroom_temp", "21.0")
     await hass.async_block_till_done()
-    assert hass.states.get("number.bedroom_valve_position").state == "0"
+    assert hass.states.get("number.bedroom_valve_position").state == "15"
     assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
 
-    # Previously closed bedroom valve develops new demand -> opens to new virtual
+    # Minor dip within delta_on (20.9°C >= 20.8°C) keeps maintenance hold at 15% without cycling
+    hass.states.async_set("sensor.bedroom_temp", "20.9")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.bedroom_valve_position").state == "15"
+
+    # Bedroom drops below target - delta_on (20.5°C < 20.8°C) -> reopens to new virtual
     hass.states.async_set("sensor.bedroom_temp", "20.5")
     await hass.async_block_till_done()
     assert int(hass.states.get("number.bedroom_valve_position").state) >= 25
@@ -6445,6 +6450,82 @@ async def test_night_overheat_custom_offset_and_boiler_stop_restore(
     await hass.async_block_till_done()
     assert hass.states.get(TEST_BOILER_ENTITY).state == "off"
     assert int(hass.states.get("number.living_valve_position").state) > 0
+
+
+async def test_daytime_maintenance_hold_overheat_shutoff_and_deficit_cap(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Test 4a: deficit scaling cap, maintenance hold instead of 0%, overheat shutoff, and hysteresis."""
+    from custom_components.zonetherm.const import (
+        CONF_DAY_OVERHEAT_OFFSET,
+        CONF_FULL_OPEN_DEMAND,
+        CONF_MAINTENANCE_VALVE_POSITION,
+    )
+
+    freezer.move_to(datetime(2026, 11, 30, 14, 0, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=21.0),
+        make_zone("bedroom", "Bedroom", coefficient=1.0, comfort_target=21.0),
+    ]
+    await _setup_integration(
+        hass,
+        zones,
+        dry_run=False,
+        boiler_on=False,
+        mode=MODE_COMFORT,
+        initial_temp=21.0,
+        global_extra={
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_MIN_TOTAL_VALVE_OPEN: 0,
+            CONF_MAINTENANCE_VALVE_POSITION: 15,
+            CONF_DAY_OVERHEAT_OFFSET: 0.5,
+            CONF_FULL_OPEN_DEMAND: 0.5,
+        },
+    )
+
+    # 1. Lone small deficit (0.1°C) must NOT jump to 95% thanks to full_open_demand=0.5
+    hass.states.async_set("sensor.bedroom_temp", "20.9")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").state == "25"
+
+    # 2. Kitchen (19.0) and Bedroom (20.5) start boiler
+    hass.states.async_set("sensor.kitchen_temp", "19.0")
+    hass.states.async_set("sensor.bedroom_temp", "20.5")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
+
+    # 3. Bedroom reaches 21.0°C -> settles to 15% maintenance hold (NOT 0%)
+    hass.states.async_set("sensor.bedroom_temp", "21.0")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.bedroom_valve_position").state == "15"
+
+    # 4. Small dip to 20.9°C (>= 21.0 - 0.2 = 20.8°C) keeps maintenance hold without cycling
+    service_recorder.clear()
+    hass.states.async_set("sensor.bedroom_temp", "20.9")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.bedroom_valve_position").state == "15"
+    assert service_recorder.number_set_calls == []
+
+    # 5. Overheat to 21.5°C (>= target + 0.5) closes bedroom strictly to 0%
+    hass.states.async_set("sensor.bedroom_temp", "21.5")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.bedroom_valve_position").state == "0"
+
+    # 6. Cools to 20.9°C (>= 20.8°C) -> remains at 0% (hysteresis)
+    hass.states.async_set("sensor.bedroom_temp", "20.9")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.bedroom_valve_position").state == "0"
+
+    # 7. Drops below 20.8°C (20.7°C) -> reopens proportionally (>= 25%)
+    hass.states.async_set("sensor.bedroom_temp", "20.7")
+    await hass.async_block_till_done()
+    assert int(hass.states.get("number.bedroom_valve_position").state) >= 25
+
 
 
 

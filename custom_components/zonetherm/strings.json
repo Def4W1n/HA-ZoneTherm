@@ -63,10 +63,16 @@
           "thermal_model": {
             "name": "Thermal Model & Auto-Learn",
             "data": {
-              "auto_learn_enabled": "Auto-Learn Thermal Parameters"
+              "auto_learn_enabled": "Auto-Learn Thermal Parameters",
+              "maintenance_valve_position": "Maintenance Valve Opening After Target Reached (%)",
+              "day_overheat_offset": "Daytime Overheat Shutoff Margin Above Target (°C)",
+              "full_open_demand": "Weighted Deficit for Full 95% Valve Opening (°C)"
             },
             "data_description": {
-              "auto_learn_enabled": "Automatically calibrates each room's thermal response coefficient and overnight heat loss rate from real heating/cooling cycles. Locks manual editing of these values while enabled."
+              "auto_learn_enabled": "Automatically calibrates each room's thermal response coefficient and overnight heat loss rate from real heating/cooling cycles. Locks manual editing of these values while enabled.",
+              "maintenance_valve_position": "Minimum trickle opening held when a heated room reaches its target while the boiler continues running for other rooms (default: 15%, 0 = close to 0%). Prevents frequent valve cycling and waits for delta_on hysteresis before reopening.",
+              "day_overheat_offset": "Margin above the room's active target temperature at which maintenance holding shuts off completely to 0% until temperature drops back below target - delta_on (default: 0.5 °C).",
+              "full_open_demand": "Minimum scaling denominator for proportional valve calculation (default: 0.5). Prevents small 0.1 °C deficits from slamming valves to 95% when no colder rooms are calling for heat."
             }
           },
           "ventilation_defaults": {
@@ -759,10 +765,16 @@
           "thermal_model": {
             "name": "Thermal Model & Auto-Learn",
             "data": {
-              "auto_learn_enabled": "Auto-Learn Thermal Parameters"
+              "auto_learn_enabled": "Auto-Learn Thermal Parameters",
+              "maintenance_valve_position": "Maintenance Valve Opening After Target Reached (%)",
+              "day_overheat_offset": "Daytime Overheat Shutoff Margin Above Target (°C)",
+              "full_open_demand": "Weighted Deficit for Full 95% Valve Opening (°C)"
             },
             "data_description": {
-              "auto_learn_enabled": "Automatically calibrates each room's thermal response coefficient and overnight heat loss rate from real heating/cooling cycles. Locks manual editing of these values while enabled."
+              "auto_learn_enabled": "Automatically calibrates each room's thermal response coefficient and overnight heat loss rate from real heating/cooling cycles. Locks manual editing of these values while enabled.",
+              "maintenance_valve_position": "Minimum trickle opening held when a heated room reaches its target while the boiler continues running for other rooms (default: 15%, 0 = close to 0%). Prevents frequent valve cycling and waits for delta_on hysteresis before reopening.",
+              "day_overheat_offset": "Margin above the room's active target temperature at which maintenance holding shuts off completely to 0% until temperature drops back below target - delta_on (default: 0.5 °C).",
+              "full_open_demand": "Minimum scaling denominator for proportional valve calculation (default: 0.5). Prevents small 0.1 °C deficits from slamming valves to 95% when no colder rooms are calling for heat."
             }
           },
           "ventilation_defaults": {
