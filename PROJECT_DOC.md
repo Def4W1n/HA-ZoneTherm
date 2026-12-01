@@ -6,7 +6,7 @@
 ## Tech stack a ověřování
 - **Backend:** Python `>=3.12`, Home Assistant (`http`, `lovelace`, volitelně `recorder` v `after_dependencies`), `voluptuous` (`pyproject.toml`, `manifest.json`).
 - **Frontend:** Čistý ES modul Web Components + Shadow DOM bez build kroku (`custom_components/zonetherm/frontend/zonetherm-cards.js`, aktuálně `FRONTEND_VERSION = "0.34.6"`).
-- **Testy a CI:** `.venv/bin/pytest -v` (`pytest-homeassistant-custom-component`, `tests/test_heating_logic.py` – 52 testů), `node --check custom_components/zonetherm/frontend/zonetherm-cards.js`, GitHub Actions (`.github/workflows/validate.yml`, `release.yml`).
+- **Testy a CI:** `.venv/bin/pytest -v` (`pytest-homeassistant-custom-component`, `tests/test_heating_logic.py` – 54 testů), `node --check custom_components/zonetherm/frontend/zonetherm-cards.js`, GitHub Actions (`.github/workflows/validate.yml`, `release.yml`).
 - **Uživatelská dokumentace:** `README.md` (EN), `docs/SETUP_GUIDE_CS.md` (CS), roadmapa v `TODO.md`.
 
 ## Struktura složek a hlavních souborů
@@ -31,7 +31,7 @@ tests/
 ## Klíčová architektonická rozhodnutí
 1. **Konfigurační hierarchie:** Jeden globální Hub (`ENTRY_TYPE_GLOBAL`), N kontejnerů bytů (`ENTRY_TYPE_APARTMENT`) a podpoložky místností (`SUBENTRY_TYPE_ROOM`). Všechny entries sdílejí jedinou instanci `ZoneThermCoordinator` v `hass.data[DOMAIN]["coordinator"]`.
 2. **Bezpečnost a regulace kotle:** Proporcionální výpočet otevření TRV z teplotního deficitu a `heating_coefficient`, kvórum zón (`rooms_threshold`), zpoždění startu, anti-short-cycling (`boiler_hold_reason`), ochrana minimálního průtoku (`flow_protection_active`), `failsafe` heartbeat, mimosezónní `anti_seize`, zimní `anti_freeze`, simulační režim (`dry_run`) a diagnostika výpadku kotle (`boiler_unavailable`).
-3. **Noční predikce a adaptivní učení:** Predikce ranní teploty z hodinové předpovědi počasí nebo venkovního čidla, noční tichý zámek ventilů (`night_lock_enabled`) s rozestupem příkazů pro TRV (`TRV_COMMAND_DELAY_SECONDS`) a 45s ověřením/omezeným opakováním doručení (`NIGHT_LOCK_MAX_RETRIES`), volitelné automatické kalibrování `heating_coefficient` a `night_loss_rate` (`auto_learn_enabled`).
+3. **Noční predikce, dohled nad TRV a adaptivní učení:** Predikce ranní teploty z hodinové předpovědi počasí nebo venkovního čidla, noční tichý zámek ventilů (`night_lock_enabled`) s nastavitelnou pojistkou přetopení nad `Comfort` (`night_overheat_offset`) a návratem ranní polohy po vypnutí topení, jednotná kontrola doručení cílové polohy TRV (`_desired_zone_valves`, tolerance `TRV_POSITION_TOLERANCE`) v každém řídicím cyklu pro den i noc s rozestupem příkazů (`TRV_COMMAND_DELAY_SECONDS`), volitelné automatické kalibrování `heating_coefficient` a `night_loss_rate` (`auto_learn_enabled`).
 4. **Větrání a dovolená:** Detekce otevřeného okna (senzorem nebo poklesem teploty + post-ventilační prodlevou) a plánované dovolené (`set_holiday`) na úrovni bytu i místnosti.
 5. **Sdílená detekce baterií a notifikace:** `resolve_zone_battery_entities()` automaticky hledá baterie TRV ventilů i teploměru (`temp_battery_entity`) podle zařízení v registru entit (s deduplikací při sdíleném zařízení) pro karty i mobilní varování (`<= 20 %`, kriticky `<= 10 %`, zrušení `>= 25 %`).
 

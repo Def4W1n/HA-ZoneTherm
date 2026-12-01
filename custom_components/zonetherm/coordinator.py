@@ -63,6 +63,7 @@ from .const import (
     CONF_NIGHT_END,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_LOSS_RATE,
+    CONF_NIGHT_OVERHEAT_OFFSET,
     CONF_NIGHT_START,
     CONF_NOTIFICATION_SETTINGS,
     CONF_OUTDOOR_TEMP_ENTITY,
@@ -106,6 +107,7 @@ from .const import (
     DEFAULT_NIGHT_END,
     DEFAULT_NIGHT_LOCK_ENABLED,
     DEFAULT_NIGHT_LOSS_RATE,
+    DEFAULT_NIGHT_OVERHEAT_OFFSET,
     DEFAULT_NIGHT_START,
     DEFAULT_POST_VENTILATION_DELAY,
     DEFAULT_ROOMS_THRESHOLD,
@@ -123,6 +125,7 @@ from .const import (
     MAX_MIN_BOILER_RUN_MINUTES,
     MAX_MIN_TOTAL_VALVE_OPEN,
     MAX_NIGHT_LOSS_RATE,
+    MAX_NIGHT_OVERHEAT_OFFSET,
     MAX_POST_VENTILATION_DELAY,
     MAX_UPDATE_INTERVAL,
     MAX_VALVE_POSITION,
@@ -131,6 +134,7 @@ from .const import (
     MIN_BOILER_HEARTBEAT_MINUTES,
     MIN_COEFFICIENT,
     MIN_NIGHT_LOSS_RATE,
+    MIN_NIGHT_OVERHEAT_OFFSET,
     MIN_POST_VENTILATION_DELAY,
     MIN_UPDATE_INTERVAL,
     MIN_VALVE_POSITION,
@@ -140,11 +144,8 @@ from .const import (
     NIGHT_END_HOUR,
     NIGHT_HOURS,
     NIGHT_INDOOR_REF_TEMP,
-    NIGHT_LOCK_MAX_RETRIES,
-    NIGHT_LOCK_VERIFY_DELAY_SECONDS,
     NIGHT_MIN_OUTDOOR_FACTOR,
     NIGHT_OUTDOOR_REF_TEMP,
-    NIGHT_SAFETY_OVERHEAT_OFFSET,
     NIGHT_START_HOUR,
     SCHEDULE_MODE_APARTMENT,
     SCHEDULE_MODE_EXTERNAL,
@@ -160,6 +161,7 @@ from .const import (
     TEMP_CONTROL_CUSTOM,
     TEMP_CONTROL_ROOM,
     TRV_COMMAND_DELAY_SECONDS,
+    TRV_POSITION_TOLERANCE,
     UPDATE_INTERVAL_MINUTES,
     VALVE_STEP,
     VENTILATION_MODE_TEMP_DROP,
@@ -371,9 +373,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         self._night_locked_groups: set[str] = set()
         self._night_predicted_temps: dict[str, float | None] = {}
         self._night_target_valves: dict[str, int] = {}
-        self._night_command_sent_at: dict[str, datetime] = {}
-        self._night_retry_counts: dict[str, int] = {}
-        self._pending_night_verify_timer: CALLBACK_TYPE | None = None
+        self._night_overheat_closed_zones: set[str] = set()
+        self._desired_zone_valves: dict[str, int] = {}
+        self._last_valve_command_at: dict[str, datetime] = {}
         self._last_trv_command_monotonic: float | None = None
         self._night_avg_outdoor_temp: float | None = None
         self._night_outdoor_factor: float | None = None
@@ -464,6 +466,20 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         return bool(self._anti_freeze_zones)
 
     @property
+    def night_overheat_offset(self) -> float:
+        """Return configured night overheat safety margin above Comfort (°C)."""
+        raw = self.global_data.get(
+            CONF_NIGHT_OVERHEAT_OFFSET, DEFAULT_NIGHT_OVERHEAT_OFFSET
+        )
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return DEFAULT_NIGHT_OVERHEAT_OFFSET
+        return max(
+            MIN_NIGHT_OVERHEAT_OFFSET, min(MAX_NIGHT_OVERHEAT_OFFSET, round(val, 1))
+        )
+
+    @property
     def schedule_mode(self) -> str:
         """Return weekly scheduler level ('house', 'apartment', or 'external')."""
         raw = self.global_data.get(CONF_SCHEDULE_MODE)
@@ -523,6 +539,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
     def set_dry_run_persisted(self, enabled: bool) -> None:
         """Update dry_run flag and persist CONF_DRY_RUN on global entry without reloading."""
         self.dry_run = enabled
+        self._desired_zone_valves.clear()
+        self._last_valve_command_at.clear()
         self._persist_global_fields({CONF_DRY_RUN: enabled})
 
     def set_global_number_persisted(self, key: str, value: float | int) -> None:
@@ -1626,7 +1644,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 unsub()
         self._cancel_anti_short_cycle()
         self._cancel_heartbeat()
-        self._cancel_night_verify()
         if self._state_unsub is not None:
             self._state_unsub()
             self._state_unsub = None
@@ -1694,6 +1711,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         old_bad = old_state is None or old_state.state in bad
         new_bad = new_state is None or new_state.state in bad
         if old_bad != new_bad:
+            if old_bad and not new_bad:
+                entity_id = event.data.get("entity_id")
+                for zone in self.zones_config:
+                    if entity_id in (
+                        zone.get(CONF_PRIMARY_VALVE),
+                        zone.get(CONF_SECONDARY_VALVE),
+                    ):
+                        self._last_valve_command_at.pop(zone[CONF_ZONE_ID], None)
             self.hass.async_create_task(self.async_refresh())
 
     @callback
@@ -1941,6 +1966,16 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         val = self._read_float(zone.get(CONF_PRIMARY_VALVE))
         return int(round(val)) if val is not None else 0
 
+    def _valve_matches_target(
+        self, current_pos: float | None, target_pos: int
+    ) -> bool:
+        """Return True if current_pos matches target_pos (exact at 0/100, ±tolerance otherwise)."""
+        if current_pos is None:
+            return False
+        if target_pos in (0, SUMMER_VALVE_POSITION):
+            return round(current_pos) == target_pos
+        return abs(current_pos - target_pos) <= TRV_POSITION_TOLERANCE
+
     def _zone_valves_at_target(self, zone: dict[str, Any], target_pos: int) -> bool:
         """Return True if all configured TRVs for the zone match target_pos."""
         if self.dry_run:
@@ -1950,77 +1985,63 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             if not trv_id:
                 continue
             val = self._read_float(trv_id)
-            if val is None or round(val) != target_pos:
+            if not self._valve_matches_target(val, target_pos):
                 return False
         return True
 
     def _clear_zone_night_tracking(self, zone_id: str) -> None:
-        """Clear stored night-lock target and verification tracking for a zone."""
+        """Clear stored night-lock target and overheat state for a zone."""
         self._night_target_valves.pop(zone_id, None)
-        self._night_command_sent_at.pop(zone_id, None)
-        self._night_retry_counts.pop(zone_id, None)
-
-    def _cancel_night_verify(self) -> None:
-        """Cancel any pending night-lock TRV verification timer."""
-        if self._pending_night_verify_timer is not None:
-            self._pending_night_verify_timer()
-            self._pending_night_verify_timer = None
-
-    def _schedule_night_verify(self, delay_seconds: float) -> None:
-        """Schedule verification/retry check for unconfirmed night-lock TRV writes."""
-        self._cancel_night_verify()
-
-        @callback
-        def _on_verify(_now: datetime) -> None:
-            self._pending_night_verify_timer = None
-            self.hass.async_create_task(self.async_refresh())
-
-        self._pending_night_verify_timer = async_call_later(
-            self.hass, max(1.0, delay_seconds), _on_verify
-        )
-
-    async def _async_send_night_valve_target(
-        self,
-        zone: dict[str, Any],
-        target_pos: int,
-        planned_valves: dict[str, int],
-        now_utc: datetime,
-    ) -> None:
-        """Write night-lock TRV target and track delivery confirmation if not immediate."""
-        zid = zone[CONF_ZONE_ID]
-        self._night_target_valves[zid] = target_pos
-        self._night_retry_counts[zid] = 0
-        await self._async_write_zone_valve(zone, target_pos, planned_valves)
-        if self._zone_valves_at_target(zone, target_pos):
-            self._night_command_sent_at.pop(zid, None)
-        else:
-            self._night_command_sent_at[zid] = now_utc
+        self._night_overheat_closed_zones.discard(zone_id)
 
     async def _async_write_zone_valve(
         self,
         zone: dict[str, Any],
         target_pos: int,
         planned_valves: dict[str, int] | None = None,
+        *,
+        now_utc: datetime | None = None,
     ) -> None:
-        """Set zone TRV(s) to target_pos and record in planned_valves."""
+        """Set zone TRV(s) to target_pos, keeping per-cycle retry cooldown for failed sends."""
+        zid = zone[CONF_ZONE_ID]
         if planned_valves is not None:
-            planned_valves[zone[CONF_ZONE_ID]] = target_pos
-        await self._async_set_zone_valves(zone, target_pos)
+            planned_valves[zid] = target_pos
+        if self._zone_valves_at_target(zone, target_pos):
+            self._desired_zone_valves[zid] = target_pos
+            self._last_valve_command_at.pop(zid, None)
+            return
+
+        prev_desired = self._desired_zone_valves.get(zid)
+        last_sent = self._last_valve_command_at.get(zid)
+        now = now_utc or dt_util.utcnow()
+        retry_cooldown = max(1.0, self.update_interval_minutes * 60 - 5.0)
+        if (
+            prev_desired == target_pos
+            and last_sent is not None
+            and (now - last_sent).total_seconds() < retry_cooldown
+        ):
+            return
+
+        self._desired_zone_valves[zid] = target_pos
+        sent = await self._async_set_zone_valves(zone, target_pos)
+        if sent and not self.dry_run:
+            self._last_valve_command_at[zid] = now
 
     async def _async_set_zone_valves(
         self, zone: dict[str, Any], target_pos: int
-    ) -> None:
+    ) -> bool:
         """Set primary (and optional secondary) TRV valves if changed, or record simulated position."""
         if self.dry_run:
             self.simulated_valves[zone[CONF_ZONE_ID]] = target_pos
-            return
+            return True
 
+        sent_any = False
         for trv_key in (CONF_PRIMARY_VALVE, CONF_SECONDARY_VALVE):
             trv_id = zone.get(trv_key)
             if not trv_id or self._is_entity_unavailable(trv_id):
                 continue
             current_pos = self._read_float(trv_id)
-            if current_pos is not None and round(current_pos) == target_pos:
+            if self._valve_matches_target(current_pos, target_pos):
                 continue
             if (
                 TRV_COMMAND_DELAY_SECONDS > 0
@@ -2036,6 +2057,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 blocking=True,
             )
             self._last_trv_command_monotonic = time.monotonic()
+            sent_any = True
+        return sent_any
 
     async def _async_set_boiler(
         self, turn_on: bool, *, force: bool = False
@@ -2365,6 +2388,11 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         """Evaluate all zones and apply summer, daytime, or night control."""
         self._sync_holiday_schedules(dt_util.utcnow())
         zones = self.zones_config
+        zone_ids_present = {z[CONF_ZONE_ID] for z in zones}
+        for stale_zid in set(self._desired_zone_valves) - zone_ids_present:
+            self._desired_zone_valves.pop(stale_zid, None)
+            self._last_valve_command_at.pop(stale_zid, None)
+            self._clear_zone_night_tracking(stale_zid)
         data_cfg = self.global_data
         season_on = self._resolve_season_on()
 
@@ -2382,9 +2410,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             self._night_locked_groups.clear()
             self._night_predicted_temps.clear()
             self._night_target_valves.clear()
-            self._night_command_sent_at.clear()
-            self._night_retry_counts.clear()
-            self._cancel_night_verify()
+            self._night_overheat_closed_zones.clear()
             self._night_avg_outdoor_temp = None
             self._night_outdoor_factor = None
             self._cycle_peak_temps.clear()
@@ -2448,8 +2474,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         if (desired_boiler_on and is_frz)
                         else 0
                     )
-                    planned_valves[zid] = pos
-                    await self._async_set_zone_valves(zone, pos)
+                    await self._async_write_zone_valve(
+                        zone, pos, planned_valves, now_utc=now_utc
+                    )
 
                 flow_active, total_open = await self._async_apply_flow_safeguard(
                     zones=zones,
@@ -2462,6 +2489,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         for z in zones
                     },
                     desired_boiler_on=desired_boiler_on,
+                    now_utc=now_utc,
                 )
                 self._flow_protection_active = flow_active
                 self._total_valve_open_percent = total_open
@@ -2574,7 +2602,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     anti_freeze_active=False,
                     active_mode=summer_zone_modes.get(zid, fallback_mode),
                 )
-                await self._async_set_zone_valves(zone, target_summer_pos)
+                await self._async_write_zone_valve(
+                    zone, target_summer_pos, now_utc=now_utc
+                )
 
             self._total_valve_open_percent = total_open
             await self._async_set_boiler(False)
@@ -2779,8 +2809,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         zid = zone[CONF_ZONE_ID]
                         self._night_predicted_temps.pop(zid, None)
                         self._clear_zone_night_tracking(zid)
-                if not self._night_command_sent_at:
-                    self._cancel_night_verify()
 
             if active_night_groups:
                 if self._night_outdoor_factor is None:
@@ -2851,6 +2879,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 post_vent_map=eff_post_vent_map,
                 temp_failed_map=temp_failed_map,
                 desired_boiler_on=desired_boiler_on,
+                now_utc=now_utc,
             )
             self._flow_protection_active = flow_active
             self._total_valve_open_percent = total_open
@@ -3241,6 +3270,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         post_vent_map: dict[str, bool],
         temp_failed_map: dict[str, bool],
         desired_boiler_on: bool,
+        now_utc: datetime | None = None,
     ) -> tuple[bool, int]:
         """Ensure total radiator valve opening >= min_total_valve_open when heating."""
         trv_counts = {
@@ -3289,9 +3319,10 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 total_open += delta
                 boosted = True
             if cur != planned_valves.get(zid, 0):
-                planned_valves[zid] = cur
                 boosted_zones.add(zid)
-                await self._async_set_zone_valves(zone, cur)
+                await self._async_write_zone_valve(
+                    zone, cur, planned_valves, now_utc=now_utc
+                )
             if total_open >= min_total:
                 break
 
@@ -3340,6 +3371,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 and not boost_active_map.get(z[CONF_ZONE_ID])
             ]
             dur_h = group_hours[gid]
+            overheat_offset = self.night_overheat_offset
             if gid not in self._night_locked_groups:
                 self._night_locked_groups.add(gid)
                 self._cycle_peak_temps.clear()
@@ -3349,40 +3381,66 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 )
                 for zone in locked_zones:
                     zid = zone[CONF_ZONE_ID]
+                    current_temp, comfort_temp, _, _, _, _ = zone_metrics[zid]
+                    overheat_limit = comfort_temp + overheat_offset
                     if temp_failed_map.get(zid):
                         self._outage_closed_zones.add(zid)
                         self._clear_zone_night_tracking(zid)
                         await self._async_write_zone_valve(
-                            zone, SENSOR_OUTAGE_VALVE_POSITION, planned_valves
+                            zone,
+                            SENSOR_OUTAGE_VALVE_POSITION,
+                            planned_valves,
+                            now_utc=now_utc,
                         )
                     elif heating_active and (
                         window_open_map.get(zid) or post_vent_map.get(zid)
                     ):
                         self._window_open_zones.add(zid)
                         self._clear_zone_night_tracking(zid)
-                        await self._async_write_zone_valve(zone, 0, planned_valves)
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now_utc
+                        )
+                    elif (
+                        (boiler_on or heating_active)
+                        and current_temp is not None
+                        and current_temp > overheat_limit
+                    ):
+                        self._night_overheat_closed_zones.add(zid)
+                        self._night_target_valves[zid] = morning_valves.get(zid, 0)
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now_utc
+                        )
                     else:
                         self._window_open_zones.discard(zid)
                         self._outage_closed_zones.discard(zid)
                         self._boost_unlocked_zones.discard(zid)
-                        await self._async_send_night_valve_target(
-                            zone,
-                            morning_valves.get(zid, 0),
-                            planned_valves,
-                            now_utc,
+                        self._night_overheat_closed_zones.discard(zid)
+                        target_pos = morning_valves.get(zid, 0)
+                        self._night_target_valves[zid] = target_pos
+                        await self._async_write_zone_valve(
+                            zone, target_pos, planned_valves, now_utc=now_utc
                         )
             else:
                 reopen_zids = [
                     z[CONF_ZONE_ID]
                     for z in locked_zones
-                    if (
+                    if not window_open_map.get(z[CONF_ZONE_ID])
+                    and not post_vent_map.get(z[CONF_ZONE_ID])
+                    and not temp_failed_map.get(z[CONF_ZONE_ID])
+                    and (
                         z[CONF_ZONE_ID] in self._window_open_zones
                         or z[CONF_ZONE_ID] in self._outage_closed_zones
                         or z[CONF_ZONE_ID] in self._boost_unlocked_zones
+                        or (
+                            z[CONF_ZONE_ID] in self._night_overheat_closed_zones
+                            and not (boiler_on or heating_active)
+                            and (
+                                zone_metrics[z[CONF_ZONE_ID]][0] is None
+                                or zone_metrics[z[CONF_ZONE_ID]][0]
+                                <= zone_metrics[z[CONF_ZONE_ID]][1] + overheat_offset
+                            )
+                        )
                     )
-                    and not window_open_map.get(z[CONF_ZONE_ID])
-                    and not post_vent_map.get(z[CONF_ZONE_ID])
-                    and not temp_failed_map.get(z[CONF_ZONE_ID])
                 ]
                 recalc_valves = (
                     self._calculate_night_morning_valves(
@@ -3393,11 +3451,16 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 )
                 for zone in locked_zones:
                     zid = zone[CONF_ZONE_ID]
+                    current_temp, comfort_temp, _, _, _, _ = zone_metrics[zid]
+                    overheat_limit = comfort_temp + overheat_offset
                     if temp_failed_map.get(zid):
                         self._outage_closed_zones.add(zid)
                         self._clear_zone_night_tracking(zid)
                         await self._async_write_zone_valve(
-                            zone, SENSOR_OUTAGE_VALVE_POSITION, planned_valves
+                            zone,
+                            SENSOR_OUTAGE_VALVE_POSITION,
+                            planned_valves,
+                            now_utc=now_utc,
                         )
                         continue
                     if window_open_map.get(zid) or post_vent_map.get(zid):
@@ -3406,81 +3469,41 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                             self._window_open_zones.add(zid)
                             self._clear_zone_night_tracking(zid)
                             await self._async_write_zone_valve(
-                                zone, 0, planned_valves
+                                zone, 0, planned_valves, now_utc=now_utc
                             )
                         continue
                     if zid in reopen_zids:
                         self._window_open_zones.discard(zid)
                         self._outage_closed_zones.discard(zid)
                         self._boost_unlocked_zones.discard(zid)
-                        await self._async_send_night_valve_target(
-                            zone,
-                            recalc_valves.get(zid, 0),
-                            planned_valves,
-                            now_utc,
+                        self._night_overheat_closed_zones.discard(zid)
+                        target_pos = recalc_valves.get(zid, 0)
+                        self._night_target_valves[zid] = target_pos
+                        await self._async_write_zone_valve(
+                            zone, target_pos, planned_valves, now_utc=now_utc
                         )
                         continue
-                    if boiler_on or heating_active:
-                        current_temp, _, _, target_temp, _, _ = zone_metrics[zid]
-                        if (
-                            current_temp is not None
-                            and current_temp
-                            > target_temp + NIGHT_SAFETY_OVERHEAT_OFFSET
-                        ):
-                            await self._async_send_night_valve_target(
-                                zone, 0, planned_valves, now_utc
-                            )
-                            continue
                     if (
-                        zid in self._night_command_sent_at
-                        and zid not in self._flow_boosted_zones
+                        (boiler_on or heating_active)
+                        and current_temp is not None
+                        and current_temp > overheat_limit
                     ):
+                        self._night_overheat_closed_zones.add(zid)
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now_utc
+                        )
+                        continue
+                    if zid in self._night_overheat_closed_zones:
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now_utc
+                        )
+                        continue
+                    if zid not in self._flow_boosted_zones:
                         expected_pos = self._night_target_valves.get(zid)
-                        if expected_pos is None or self._zone_valves_at_target(
-                            zone, expected_pos
-                        ):
-                            self._night_command_sent_at.pop(zid, None)
-                        else:
-                            elapsed = (
-                                now_utc - self._night_command_sent_at[zid]
-                            ).total_seconds()
-                            if elapsed < NIGHT_LOCK_VERIFY_DELAY_SECONDS:
-                                planned_valves[zid] = expected_pos
-                            else:
-                                retries = self._night_retry_counts.get(zid, 0)
-                                if retries < NIGHT_LOCK_MAX_RETRIES:
-                                    self._night_retry_counts[zid] = retries + 1
-                                    self._night_command_sent_at[zid] = now_utc
-                                    _LOGGER.debug(
-                                        "Retrying night-lock TRV command for %s (attempt %d/%d, target=%d%%)",
-                                        zid,
-                                        retries + 1,
-                                        NIGHT_LOCK_MAX_RETRIES,
-                                        expected_pos,
-                                    )
-                                    await self._async_write_zone_valve(
-                                        zone, expected_pos, planned_valves
-                                    )
-                                    if self._zone_valves_at_target(zone, expected_pos):
-                                        self._night_command_sent_at.pop(zid, None)
-                                else:
-                                    _LOGGER.warning(
-                                        "Night-lock TRV command for %s did not confirm target %d%% after %d retries",
-                                        zid,
-                                        expected_pos,
-                                        NIGHT_LOCK_MAX_RETRIES,
-                                    )
-                                    self._night_command_sent_at.pop(zid, None)
-
-        if self._night_command_sent_at:
-            min_remaining = min(
-                NIGHT_LOCK_VERIFY_DELAY_SECONDS
-                - (now_utc - sent_at).total_seconds()
-                for sent_at in self._night_command_sent_at.values()
-            )
-            self._schedule_night_verify(min_remaining)
-        else:
-            self._cancel_night_verify()
+                        if expected_pos is not None:
+                            await self._async_write_zone_valve(
+                                zone, expected_pos, planned_valves, now_utc=now_utc
+                            )
 
         day_or_unlocked_zones = [
             z
@@ -3503,6 +3526,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             boost_active_map=boost_active_map,
             boiler_on=boiler_on,
             desired_boiler_on=desired_boiler_on,
+            now_utc=now_utc,
         )
 
     async def _async_apply_proportional_cycle(
@@ -3518,14 +3542,18 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         boost_active_map: dict[str, bool],
         boiler_on: bool,
         desired_boiler_on: bool,
+        now_utc: datetime | None = None,
     ) -> None:
         """Apply boiler start/stop and proportional TRV control across non-locked zones."""
+        now = now_utc or dt_util.utcnow()
         if boiler_on:
             self._cancel_boiler_start()
             if not desired_boiler_on:
                 await self._async_set_boiler(False)
                 for zone in zones:
-                    await self._async_write_zone_valve(zone, 0, planned_valves)
+                    await self._async_write_zone_valve(
+                        zone, 0, planned_valves, now_utc=now
+                    )
                 self._cycle_peak_temps.clear()
                 return
 
@@ -3534,12 +3562,17 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 if temp_failed_map.get(zid):
                     self._cycle_peak_temps.pop(zid, None)
                     await self._async_write_zone_valve(
-                        zone, SENSOR_OUTAGE_VALVE_POSITION, planned_valves
+                        zone,
+                        SENSOR_OUTAGE_VALVE_POSITION,
+                        planned_valves,
+                        now_utc=now,
                     )
                     continue
                 if window_open_map.get(zid) or post_vent_map.get(zid):
                     self._cycle_peak_temps.pop(zid, None)
-                    await self._async_write_zone_valve(zone, 0, planned_valves)
+                    await self._async_write_zone_valve(
+                        zone, 0, planned_valves, now_utc=now
+                    )
                     continue
 
                 current_temp, _, _, target_temp, _, _ = zone_metrics[zid]
@@ -3565,7 +3598,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     and current_temp is not None
                     and current_temp >= target_temp - self.delta_off - 1e-9
                 ):
-                    await self._async_write_zone_valve(zone, 0, planned_valves)
+                    await self._async_write_zone_valve(
+                        zone, 0, planned_valves, now_utc=now
+                    )
                     continue
 
                 if (
@@ -3574,7 +3609,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     and new_virtual > 0
                 ):
                     await self._async_write_zone_valve(
-                        zone, new_virtual, planned_valves
+                        zone, new_virtual, planned_valves, now_utc=now
                     )
                     if current_temp is not None:
                         self._cycle_peak_temps[zid] = current_temp
@@ -3586,7 +3621,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     and round(current_physical or 0) != new_virtual
                 ):
                     await self._async_write_zone_valve(
-                        zone, new_virtual, planned_valves
+                        zone, new_virtual, planned_valves, now_utc=now
                     )
                     if current_temp is not None:
                         self._cycle_peak_temps[zid] = current_temp
@@ -3611,10 +3646,22 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         or valve_increase >= VENTILATION_VALVE_INCREASE
                     ):
                         await self._async_write_zone_valve(
-                            zone, new_virtual, planned_valves
+                            zone, new_virtual, planned_valves, now_utc=now
                         )
                         if current_temp is not None:
                             self._cycle_peak_temps[zid] = current_temp
+                        continue
+
+                if (
+                    zid in self._desired_zone_valves
+                    and zid not in self._flow_boosted_zones
+                ):
+                    await self._async_write_zone_valve(
+                        zone,
+                        self._desired_zone_valves[zid],
+                        planned_valves,
+                        now_utc=now,
+                    )
         else:
             self._cycle_peak_temps.clear()
             if desired_boiler_on:
@@ -3622,19 +3669,29 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     zid = zone[CONF_ZONE_ID]
                     if temp_failed_map.get(zid):
                         await self._async_write_zone_valve(
-                            zone, SENSOR_OUTAGE_VALVE_POSITION, planned_valves
+                            zone,
+                            SENSOR_OUTAGE_VALVE_POSITION,
+                            planned_valves,
+                            now_utc=now,
                         )
                         continue
                     if window_open_map.get(zid) or post_vent_map.get(zid):
-                        await self._async_write_zone_valve(zone, 0, planned_valves)
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now
+                        )
                         continue
                     diff = diffs.get(zid)
                     if diff is not None and diff > 0.0:
                         await self._async_write_zone_valve(
-                            zone, virtual_valves.get(zid, 0), planned_valves
+                            zone,
+                            virtual_valves.get(zid, 0),
+                            planned_valves,
+                            now_utc=now,
                         )
                     else:
-                        await self._async_write_zone_valve(zone, 0, planned_valves)
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now
+                        )
                 self._schedule_boiler_start()
             else:
                 self._cancel_boiler_start()
@@ -3642,7 +3699,22 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     zid = zone[CONF_ZONE_ID]
                     if temp_failed_map.get(zid):
                         await self._async_write_zone_valve(
-                            zone, SENSOR_OUTAGE_VALVE_POSITION, planned_valves
+                            zone,
+                            SENSOR_OUTAGE_VALVE_POSITION,
+                            planned_valves,
+                            now_utc=now,
                         )
                     elif self._boiler_hold_reason == "min_off_active":
-                        await self._async_write_zone_valve(zone, 0, planned_valves)
+                        await self._async_write_zone_valve(
+                            zone, 0, planned_valves, now_utc=now
+                        )
+                    elif (
+                        zid in self._desired_zone_valves
+                        and zid not in self._flow_boosted_zones
+                    ):
+                        await self._async_write_zone_valve(
+                            zone,
+                            self._desired_zone_valves[zid],
+                            planned_valves,
+                            now_utc=now,
+                        )

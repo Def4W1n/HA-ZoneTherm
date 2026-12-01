@@ -41,6 +41,8 @@
   - [ ] Automatické přepínání léto/zima podle venkovního čidla / předpovědi (např. klouzavý průměr nad prahem + hystereze proti kolísání na jaře a na podzim) jako volba vedle vestavěného přepínače a externího helperu
 - [ ] **Vyhodnocení přesnosti Auto-Learn po prvních týdnech topení:**
   - [ ] Kontrola konvergence koeficientů náročnosti (`heating_coefficient`) a nočních tepelných ztrát (`night_loss_rate`)
+- [ ] **Chytré samoučící udržovací otevření hlavic (Auto-Learn Maintenance Opening):**
+  - [ ] Automatické přizpůsobení udržovací polohy TRV pro každou místnost podle reálného chování (pokud místnost v udržovacím režimu dál přetápí nebo rychle chladne)
 - [ ] **Rozšíření kalendáře v UI:**
   - [ ] Možnost kopírovat rozvrh mezi byty/místnostmi (nejen mezi dny v rámci jednoho rozvrhu)
 - [ ] **Zjednodušení úrovní týdenního kalendáře (`Dům / Byt / Místnost`):**

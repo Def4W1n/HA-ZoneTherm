@@ -76,6 +76,7 @@ from .const import (
     CONF_NIGHT_END,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_LOSS_RATE,
+    CONF_NIGHT_OVERHEAT_OFFSET,
     CONF_NIGHT_START,
     CONF_NOTIFICATION_SETTINGS,
     CONF_OUTDOOR_TEMP_ENTITY,
@@ -117,6 +118,7 @@ from .const import (
     DEFAULT_NIGHT_END,
     DEFAULT_NIGHT_LOCK_ENABLED,
     DEFAULT_NIGHT_LOSS_RATE,
+    DEFAULT_NIGHT_OVERHEAT_OFFSET,
     DEFAULT_NIGHT_START,
     DEFAULT_NOTIFICATION_DASHBOARD_URL,
     DEFAULT_POST_VENTILATION_DELAY,
@@ -137,6 +139,7 @@ from .const import (
     MAX_MIN_BOILER_RUN_MINUTES,
     MAX_MIN_TOTAL_VALVE_OPEN,
     MAX_NIGHT_LOSS_RATE,
+    MAX_NIGHT_OVERHEAT_OFFSET,
     MAX_POST_VENTILATION_DELAY,
     MAX_ROOMS_THRESHOLD,
     MAX_UPDATE_INTERVAL,
@@ -146,6 +149,7 @@ from .const import (
     MIN_COEFFICIENT,
     MIN_DELTA,
     MIN_NIGHT_LOSS_RATE,
+    MIN_NIGHT_OVERHEAT_OFFSET,
     MIN_POST_VENTILATION_DELAY,
     MIN_ROOMS_THRESHOLD,
     MIN_UPDATE_INTERVAL,
@@ -167,6 +171,7 @@ from .const import (
     SECTION_BOILER_CONTROL,
     SECTION_HARDWARE_PROTECTION,
     SECTION_HEATING_SEASON,
+    SECTION_NIGHT_PROTECTION,
     SECTION_NOTIFICATIONS,
     SECTION_REGULATION_CYCLE,
     SECTION_ROOM_HARDWARE,
@@ -183,6 +188,7 @@ from .const import (
     STEP_DELTA,
     STEP_MIN_TOTAL_VALVE_OPEN,
     STEP_NIGHT_LOSS_RATE,
+    STEP_NIGHT_OVERHEAT_OFFSET,
     STEP_POST_VENTILATION_DELAY,
     STEP_UPDATE_INTERVAL,
     STEP_VENTILATION_TEMP_DROP,
@@ -245,6 +251,9 @@ _GLOBAL_SECTION_KEYS: dict[str, tuple[str, ...]] = {
         CONF_MIN_BOILER_RUN_MINUTES,
         CONF_MIN_BOILER_OFF_MINUTES,
         CONF_MIN_TOTAL_VALVE_OPEN,
+    ),
+    SECTION_NIGHT_PROTECTION: (
+        CONF_NIGHT_OVERHEAT_OFFSET,
     ),
     SECTION_ANTI_SEIZE_FREEZE: (
         CONF_ANTI_SEIZE_ENABLED,
@@ -601,6 +610,25 @@ def _global_schema(*, include_notification_controls: bool = False) -> vol.Schema
             ),
             SectionConfig(collapsed=True),
         ),
+        vol.Optional(SECTION_NIGHT_PROTECTION): section(
+            vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_NIGHT_OVERHEAT_OFFSET,
+                        default=DEFAULT_NIGHT_OVERHEAT_OFFSET,
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_NIGHT_OVERHEAT_OFFSET,
+                            max=MAX_NIGHT_OVERHEAT_OFFSET,
+                            step=STEP_NIGHT_OVERHEAT_OFFSET,
+                            unit_of_measurement="°C",
+                            mode=NumberSelectorMode.BOX,
+                        )
+                    ),
+                }
+            ),
+            SectionConfig(collapsed=True),
+        ),
         vol.Required(SECTION_ANTI_SEIZE_FREEZE): section(
             vol.Schema(
                 {
@@ -696,6 +724,7 @@ def _normalize_global_data(user_input: dict[str, Any]) -> dict[str, Any]:
     for float_key in (
         CONF_VENTILATION_TEMP_DROP,
         CONF_ANTI_FREEZE_TEMP,
+        CONF_NIGHT_OVERHEAT_OFFSET,
         CONF_DELTA_ON,
         CONF_DELTA_OFF,
     ):

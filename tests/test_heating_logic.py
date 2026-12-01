@@ -47,6 +47,7 @@ from custom_components.zonetherm.const import (
     CONF_NIGHT_END,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_LOSS_RATE,
+    CONF_NIGHT_OVERHEAT_OFFSET,
     CONF_NIGHT_START,
     CONF_NOTIFICATION_SETTINGS,
     CONF_OUTDOOR_TEMP_ENTITY,
@@ -87,6 +88,7 @@ from custom_components.zonetherm.const import (
     SECTION_BOILER_CONTROL,
     SECTION_HARDWARE_PROTECTION,
     SECTION_HEATING_SEASON,
+    SECTION_NIGHT_PROTECTION,
     SECTION_NOTIFICATIONS,
     SECTION_REGULATION_CYCLE,
     SECTION_ROOM_HARDWARE,
@@ -449,11 +451,19 @@ async def test_night_predictive_positioning_and_silent_lock(
     assert len(service_recorder.number_set_calls) == 0
     assert hass.states.get("number.kitchen_valve_position").state == "95"
 
-    # Safety override: 3 rooms drop below Eco - 0.2 (17.8°C), moms_living_room > Eco + 0.5
+    # Safety override: 3 rooms drop below Eco - 0.2 (17.8°C),
+    # moms_living_room at 19.0°C (> Eco+0.5, <= Comfort+0.5=21.5) stays open at 30%;
+    # only when it exceeds Comfort + 0.5 (21.8°C) does it close to 0%
     hass.states.async_set("sensor.kitchen_temp", "17.5")
     hass.states.async_set("sensor.living_room_temp", "17.5")
     hass.states.async_set("sensor.bedroom_temp", "17.5")
     hass.states.async_set("sensor.moms_living_room_temp", "19.0")
+    await hass.async_block_till_done()
+
+    assert hass.states.get("number.moms_living_room_valve_position").state == "30"
+    assert hass.states.get("number.kitchen_valve_position").state == "95"
+
+    hass.states.async_set("sensor.moms_living_room_temp", "21.8")
     await hass.async_block_till_done()
 
     assert hass.states.get("number.moms_living_room_valve_position").state == "0"
@@ -882,6 +892,7 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
     assert hub_schema[SECTION_VENTILATION_DEFAULTS].options["collapsed"] is True
     assert hub_schema[SECTION_BOILER_CONTROL].options["collapsed"] is True
     assert hub_schema[SECTION_HARDWARE_PROTECTION].options["collapsed"] is True
+    assert hub_schema[SECTION_NIGHT_PROTECTION].options["collapsed"] is True
     assert hub_schema[SECTION_ANTI_SEIZE_FREEZE].options["collapsed"] is True
     assert hub_schema[SECTION_NOTIFICATIONS].options["collapsed"] is True
     hub_opt = await hass.config_entries.options.async_configure(
@@ -897,6 +908,7 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
             SECTION_THERMAL_MODEL: {},
             SECTION_VENTILATION_DEFAULTS: {CONF_POST_VENTILATION_DELAY: 5},
             SECTION_HARDWARE_PROTECTION: {"min_boiler_run_minutes": 8},
+            SECTION_NIGHT_PROTECTION: {CONF_NIGHT_OVERHEAT_OFFSET: 1.2},
             SECTION_ANTI_SEIZE_FREEZE: {CONF_ANTI_FREEZE_ENABLED: False},
         },
     )
@@ -905,6 +917,7 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
     assert global_entry.data[CONF_UPDATE_INTERVAL] == 4
     assert global_entry.data["post_ventilation_delay"] == 5
     assert global_entry.data["min_boiler_run_minutes"] == 8
+    assert global_entry.data[CONF_NIGHT_OVERHEAT_OFFSET] == 1.2
 
     # 6. Remove room subentry cleanly
     hass.config_entries.async_remove_subentry(main_apt_entry, subentry.subentry_id)
@@ -2199,20 +2212,32 @@ async def test_night_thermal_cycle_dual_trv_overheat_and_unlock(
     assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
     assert len(service_recorder.number_set_calls) == 0
 
-    # 3. Overheat ONLY dual-TRV room Beta Obývák (> 20.0 + 0.5 = 20.5°C) -> both TRVs close to 0%
+    # 3. Overheat ONLY dual-TRV room Beta Obývák (> Comfort 22.0 + 0.5 = 22.5°C) -> both TRVs close to 0%
+    # (20.8°C > Eco 20.0 + 0.5 must NOT close it prematurely)
     hass.states.async_set("sensor.k_obyvak_t", "20.8")
+    await hass.async_block_till_done()
+    assert int(hass.states.get("number.k_obyvak_v1").state) == locked_v1
+    assert int(hass.states.get("number.k_obyvak_v2").state) == locked_v2
+
+    hass.states.async_set("sensor.k_obyvak_t", "22.8")
     await hass.async_block_till_done()
 
     assert hass.states.get("number.k_obyvak_v1").state == "0"
     assert hass.states.get("number.k_obyvak_v2").state == "0"
     assert int(hass.states.get("number.k_kuchyne_v").state) == locked_kitchen
 
-    # 4. Rooms heat above Eco -> boiler turns off; 07:00 unlocks night mode
+    # 4. Rooms heat above Eco -> boiler turns off; once k_obyvak cools <= 22.5°C, TRVs restore morning position
     hass.states.async_set("sensor.k_kuchyne_t", "20.1")
     hass.states.async_set("sensor.k_loznice_t", "20.1")
     hass.states.async_set("sensor.b_obyvak_t", "18.6")
+    hass.states.async_set("sensor.k_obyvak_t", "20.2")
     await hass.async_block_till_done()
     assert hass.states.get(TEST_BOILER_ENTITY).state == "off"
+    assert int(hass.states.get("number.k_obyvak_v1").state) > 0
+    assert (
+        hass.states.get("number.k_obyvak_v1").state
+        == hass.states.get("number.k_obyvak_v2").state
+    )
 
     freezer.move_to(datetime(2026, 11, 29, 7, 0, 0, tzinfo=PRAGUE_TZ))
     async_fire_time_changed(hass)
@@ -5989,7 +6014,7 @@ async def test_night_lock_dropped_zigbee_trvs_verified_and_retried(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Dropped TRV commands at night_start must be retried after 45s without spamming confirmed TRVs."""
+    """Dropped TRV commands at night_start must be retried on each 3-min control cycle without spamming confirmed TRVs."""
     from homeassistant.core import Context, ServiceRegistry
 
     freezer.move_to(datetime(2026, 11, 30, 20, 59, 0, tzinfo=PRAGUE_TZ))
@@ -6064,22 +6089,23 @@ async def test_night_lock_dropped_zigbee_trvs_verified_and_retried(
         assert all(v > 0 for v in expected_targets.values())
         assert hass.states.get("switch.zonetherm_dry_run").attributes["total_valve_open_percent"] == sum(expected_targets.values())
 
-        # 2. At +15s: living reports back; bedroom & kitchen dropped command; temp sensor updates at +20s
-        # Must NOT retry before 45s AND must keep pending total_valve_open_percent intact
+        # 2. Within the 3-min cycle (+15s/+45s): living reports within ±2% tolerance;
+        # bedroom & kitchen dropped command -> must NOT retry before next 3-min cycle
         sent_calls.clear()
         freezer.tick(timedelta(seconds=15))
-        hass.states.async_set("number.living_valve_position", str(expected_targets["number.living_valve_position"]))
+        hass.states.async_set("number.living_valve_position", str(expected_targets["number.living_valve_position"] - 1))
         await hass.async_block_till_done()
 
-        freezer.tick(timedelta(seconds=5))
+        freezer.tick(timedelta(seconds=30))
         hass.states.async_set("sensor.kitchen_temp", "21.9")
+        async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
         assert sent_calls == []
         assert hass.states.get("switch.zonetherm_dry_run").attributes["total_valve_open_percent"] == sum(expected_targets.values())
 
-        # 3. At +45s (21:00:45) -> verification timer fires and retries ONLY bedroom & kitchen (not living!)
-        freezer.tick(timedelta(seconds=25))
+        # 3. Advance 3 min from last refresh -> 3-min control cycle retries ONLY bedroom & kitchen (living within ±2% tolerance)
+        freezer.tick(timedelta(minutes=3))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
 
@@ -6088,28 +6114,22 @@ async def test_night_lock_dropped_zigbee_trvs_verified_and_retried(
             ("number.kitchen_valve_position", expected_targets["number.kitchen_valve_position"]),
         ])
 
-        # 4. Bedroom confirms at +60s; kitchen stays stubbornly at 0 -> retries up to max 3, then stops
+        # 4. Bedroom confirms; kitchen stays at 0 -> keeps retrying on subsequent 3-min cycles until confirmed
         sent_calls.clear()
-        freezer.tick(timedelta(seconds=15))
         hass.states.async_set("number.bedroom_valve_position", str(expected_targets["number.bedroom_valve_position"]))
         await hass.async_block_till_done()
 
-        # Retry #2 at +90s (only kitchen)
-        freezer.tick(timedelta(seconds=30))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        assert sent_calls == [("number.kitchen_valve_position", expected_targets["number.kitchen_valve_position"])]
+        for _ in range(3):
+            sent_calls.clear()
+            freezer.tick(timedelta(minutes=3))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            assert sent_calls == [("number.kitchen_valve_position", expected_targets["number.kitchen_valve_position"])]
 
-        # Retry #3 at +135s (only kitchen)
+        # Kitchen confirms -> next 3-min cycle makes zero calls
         sent_calls.clear()
-        freezer.tick(timedelta(seconds=45))
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done()
-        assert sent_calls == [("number.kitchen_valve_position", expected_targets["number.kitchen_valve_position"])]
-
-        # At +180s -> max 3 retries exhausted, gives up cleanly with zero further calls
-        sent_calls.clear()
-        freezer.tick(timedelta(seconds=45))
+        hass.states.async_set("number.kitchen_valve_position", str(expected_targets["number.kitchen_valve_position"]))
+        freezer.tick(timedelta(minutes=3))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
         assert sent_calls == []
@@ -6243,6 +6263,189 @@ async def test_trv_command_pacing_delays_consecutive_calls(
 
     assert len(service_recorder.number_set_calls) == 2
     assert any(0.0 < d <= 0.25 for d in sleep_delays)
+
+
+async def test_daytime_trv_cycle_reconciliation_and_tolerance(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Daytime TRV commands dropped or overridden must reconcile on the 3-min cycle with ±2% tolerance."""
+    from homeassistant.core import Context, ServiceRegistry
+
+    freezer.move_to(datetime(2026, 11, 30, 12, 0, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        {
+            **make_zone("living", "Living", coefficient=1.0),
+            CONF_VENTILATION_MODE: VENTILATION_MODE_WINDOW_SENSOR,
+        },
+        {
+            **make_zone("bedroom", "Bedroom", coefficient=1.0),
+            CONF_VENTILATION_MODE: VENTILATION_MODE_WINDOW_SENSOR,
+        },
+    ]
+    setup_initial_states(hass, zones, boiler_on=False, mode=MODE_COMFORT, initial_temp=19.0)
+    hass.states.async_set("sensor.bedroom_temp", "20.0")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="ZoneTherm",
+        unique_id=DOMAIN,
+        data={
+            CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
+            CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_MIN_TOTAL_VALVE_OPEN: 0,
+        },
+        options={CONF_ZONES: zones},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    sent_calls: list[tuple[str, int]] = []
+    orig_async_call = ServiceRegistry.async_call
+
+    async def fake_async_call(
+        self: ServiceRegistry,
+        domain: str,
+        service: str,
+        service_data: dict | None = None,
+        blocking: bool = False,
+        context: Context | None = None,
+        target: dict | None = None,
+        return_response: bool = False,
+    ):
+        data = service_data or {}
+        entity_id = data.get("entity_id")
+        if (
+            domain == "number"
+            and service == "set_value"
+            and isinstance(entity_id, str)
+            and not entity_id.startswith("number.zonetherm_")
+        ):
+            sent_calls.append((entity_id, int(data["value"])))
+            return None
+        if domain == "switch" and service in ("turn_on", "turn_off") and entity_id == TEST_BOILER_ENTITY:
+            hass.states.async_set(TEST_BOILER_ENTITY, "on" if service == "turn_on" else "off")
+            return None
+        return await orig_async_call(
+            self,
+            domain,
+            service,
+            service_data,
+            blocking=blocking,
+            context=context,
+            target=target,
+            return_response=return_response,
+        )
+
+    with patch.object(ServiceRegistry, "async_call", fake_async_call):
+        await hass.services.async_call(
+            "switch", "turn_off", {"entity_id": "switch.zonetherm_dry_run"}, blocking=True
+        )
+        await hass.async_block_till_done()
+
+        # Boiler starts after 15s; living gets 95%, bedroom gets 50%
+        # Simulate living confirming within tolerance (93%), bedroom dropping command (stayed at 20%)
+        hass.states.async_set("number.living_valve_position", "93")
+        hass.states.async_set("number.bedroom_valve_position", "20")
+        freezer.tick(timedelta(seconds=20))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
+
+        # Immediately after boiler start (< 3 min), neither should be spammed
+        sent_calls.clear()
+        hass.states.async_set("sensor.bedroom_temp", "20.1")
+        await hass.async_block_till_done()
+        assert sent_calls == []
+
+        # Next 3-min cycle -> bedroom (20% vs desired 50%) is retried; living (93% vs 95% within ±2%) is untouched
+        freezer.tick(timedelta(minutes=3))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert sent_calls == [("number.bedroom_valve_position", 50)]
+
+        # Bedroom confirms 50%, then gets manually overridden to 10% -> corrected on next 3-min cycle
+        sent_calls.clear()
+        hass.states.async_set("number.bedroom_valve_position", "50")
+        freezer.tick(timedelta(minutes=3))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert sent_calls == []
+
+        hass.states.async_set("number.bedroom_valve_position", "10")
+        freezer.tick(timedelta(minutes=3))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert sent_calls == [("number.bedroom_valve_position", 50)]
+
+
+async def test_night_overheat_custom_offset_and_boiler_stop_restore(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Night overheat uses configurable offset above Comfort and restores morning pre-warm after heating stops."""
+    freezer.move_to(datetime(2026, 11, 28, 20, 59, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        make_zone("living", "Living", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+        make_zone("bedroom", "Bedroom", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+    ]
+    await _setup_integration(
+        hass,
+        zones,
+        dry_run=False,
+        boiler_on=False,
+        mode=MODE_ECO,
+        initial_temp=21.0,
+        outdoor_temp=-3.0,
+        global_extra={
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_MIN_TOTAL_VALVE_OPEN: 0,
+            CONF_NIGHT_OVERHEAT_OFFSET: 1.5,
+        },
+    )
+    assert hass.states.get("switch.zonetherm_dry_run").attributes["night_overheat_offset"] == 1.5
+
+    # Enter night lock at 21:00 -> both rooms pre-open to 95%
+    freezer.move_to(datetime(2026, 11, 28, 21, 0, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    preopened = int(hass.states.get("number.living_valve_position").state)
+    assert preopened == 95
+
+    # Bedroom demands heat -> boiler turns on
+    hass.states.async_set("sensor.bedroom_temp", "17.5")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
+
+    # Living at 22.4°C (<= Comfort 21.0 + 1.5 = 22.5°C) must NOT close
+    hass.states.async_set("sensor.living_temp", "22.4")
+    await hass.async_block_till_done()
+    assert int(hass.states.get("number.living_valve_position").state) == preopened
+
+    # Living at 22.6°C (> 22.5°C) closes to 0%
+    hass.states.async_set("sensor.living_temp", "22.6")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.living_valve_position").state == "0"
+
+    # Living drops slightly to 22.3°C while boiler is STILL running -> stays 0% (no oscillation)
+    hass.states.async_set("sensor.living_temp", "22.3")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.living_valve_position").state == "0"
+
+    # Boiler turns off (bedroom reaches Eco) and living is 20.5°C (<= 22.5°C) -> restores morning pre-warm
+    hass.states.async_set("sensor.living_temp", "20.5")
+    hass.states.async_set("sensor.bedroom_temp", "18.5")
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "off"
+    assert int(hass.states.get("number.living_valve_position").state) > 0
+
 
 
 

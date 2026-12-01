@@ -106,6 +106,16 @@
               "min_total_valve_open": "Zajišťuje minimální průtok topnou soustavou tím, že během běhu kotle udrží součet otevření všech radiátorů alespoň na této hodnotě (100 % = jeden plně otevřený radiátor, 0 = vypnuto)."
             }
           },
+          "night_protection": {
+            "name": "Noční ochrana proti přetopení",
+            "description": "Chrání místnosti v nočním tichém zámku před přetopením, pokud v noci běží kotel kvůli jiným pokojům.",
+            "data": {
+              "night_overheat_offset": "Povolené přetopení nad Comfort (°C)"
+            },
+            "data_description": {
+              "night_overheat_offset": "Určuje, o kolik °C smí teplota v místnosti během nočního tichého zámku při chodu kotle překročit její Comfort teplotu (nezávisle na režimu Eco, výchozí: 0,5 °C). Příklad: Comfort 21,0 °C + offset 0,5 °C = nad 21,5 °C se hlavice zavře na 0 %. Po vypnutí kotle a poklesu zpět pod limit se tiše vrátí do polohy pro ranní předehřev."
+            }
+          },
           "anti_seize_freeze": {
             "name": "Údržba ventilů a nezámrzná ochrana",
             "data": {
@@ -780,6 +790,16 @@
               "min_boiler_run_minutes": "Zabraňuje cyklování tím, že udrží kotel zapnutý alespoň po tuto dobu od startu (0 = vypnuto).",
               "min_boiler_off_minutes": "Vynutí ochrannou pauzu po vypnutí kotle před dalším startem (0 = vypnuto).",
               "min_total_valve_open": "Zajišťuje minimální průtok topnou soustavou tím, že během běhu kotle udrží součet otevření všech radiátorů alespoň na této hodnotě (100 % = jeden plně otevřený radiátor, 0 = vypnuto)."
+            }
+          },
+          "night_protection": {
+            "name": "Noční ochrana proti přetopení",
+            "description": "Chrání místnosti v nočním tichém zámku před přetopením, pokud v noci běží kotel kvůli jiným pokojům.",
+            "data": {
+              "night_overheat_offset": "Povolené přetopení nad Comfort (°C)"
+            },
+            "data_description": {
+              "night_overheat_offset": "Určuje, o kolik °C smí teplota v místnosti během nočního tichého zámku při chodu kotle překročit její Comfort teplotu (nezávisle na režimu Eco, výchozí: 0,5 °C). Příklad: Comfort 21,0 °C + offset 0,5 °C = nad 21,5 °C se hlavice zavře na 0 %. Po vypnutí kotle a poklesu zpět pod limit se tiše vrátí do polohy pro ranní předehřev."
             }
           },
           "anti_seize_freeze": {

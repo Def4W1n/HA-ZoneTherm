@@ -133,6 +133,7 @@ class ZoneThermDryRunSwitch(
             "anti_freeze_active": self.coordinator.anti_freeze_active,
             "anti_freeze_enabled": self.coordinator.anti_freeze_enabled,
             "anti_freeze_temp": self.coordinator.anti_freeze_temp,
+            "night_overheat_offset": self.coordinator.night_overheat_offset,
             "schedule_mode": (
                 self.coordinator.data.schedule_mode
                 if self.coordinator.data is not None
