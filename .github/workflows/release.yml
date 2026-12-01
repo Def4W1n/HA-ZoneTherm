@@ -50,6 +50,11 @@ jobs:
             echo "Release $GITHUB_REF_NAME already exists."
             exit 0
           fi
+          PRERELEASE_FLAG=""
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
           gh release create "$GITHUB_REF_NAME" \
             --title "ZoneTherm $GITHUB_REF_NAME" \
-            --generate-notes
+            --generate-notes \
+            $PRERELEASE_FLAG
