@@ -5,7 +5,7 @@
 
 ## Tech stack a ověřování
 - **Backend:** Python `>=3.12`, Home Assistant (`http`, `lovelace`, volitelně `recorder` v `after_dependencies`), `voluptuous` (`pyproject.toml`, `manifest.json`).
-- **Frontend:** Čistý ES modul Web Components + Shadow DOM bez build kroku (`custom_components/zonetherm/frontend/zonetherm-cards.js`, aktuálně `FRONTEND_VERSION = "0.34.4"`).
+- **Frontend:** Čistý ES modul Web Components + Shadow DOM bez build kroku (`custom_components/zonetherm/frontend/zonetherm-cards.js`, aktuálně `FRONTEND_VERSION = "0.34.6"`).
 - **Testy a CI:** `.venv/bin/pytest -v` (`pytest-homeassistant-custom-component`, `tests/test_heating_logic.py` – 52 testů), `node --check custom_components/zonetherm/frontend/zonetherm-cards.js`, GitHub Actions (`.github/workflows/validate.yml`, `release.yml`).
 - **Uživatelská dokumentace:** `README.md` (EN), `docs/SETUP_GUIDE_CS.md` (CS), roadmapa v `TODO.md`.
 
@@ -20,7 +20,7 @@ custom_components/zonetherm/
 ├── notifications.py     # Mobilní notifikace iOS/Android (live topení, varování, Anti-Freeze)
 ├── diagnostics.py       # Diagnostický export s redakcí a 48h historií z Recorderu
 ├── frontend.py          # Statická registrace JS, build_dashboard_layout, WebSocket API
-├── frontend/zonetherm-cards.js  # Vlastní karty + popup dialogy
+├── frontend/zonetherm-cards.js  # Vlastní karty + popup dialogy (24h graf s reálnou/simulovanou polohou TRV)
 ├── binary_sensor.py / button.py / number.py / sensor.py / switch.py  # HA entity
 └── strings.json + translations/{cs,en}.json
 tests/

@@ -3292,7 +3292,11 @@ class ZoneThermPopupDialog extends HTMLElement {
     this._layout = null;
     this._onKeyDown = (ev) => {
       if (ev.key === "Escape") {
-        this.close();
+        if (this.shadowRoot?.querySelector(".chart-modal-backdrop")) {
+          this._closeExpandedChart();
+        } else {
+          this.close();
+        }
       }
     };
   }
@@ -3365,14 +3369,22 @@ class ZoneThermPopupDialog extends HTMLElement {
     if (!this._hass || this._historyLoaded) return;
     this._historyLoaded = true;
     const tempEnt = this._config.temp_entity;
-    const valveEnt =
+    const realValveEnt = this._config.valve_entity;
+    const secondValveEnt =
+      this._config.valve_entity_2 || this._config.valve_right_entity;
+    const virtualEnt =
       this._config.virtual_valve_entity || this._config.virtual_entity;
     const dryRunEnt = this._config.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
     const dryAttrs = this._hass.states?.[dryRunEnt]?.attributes || {};
     const boilerEnt = this._config.boiler_entity || dryAttrs.boiler_entity;
-    const entityIds = [tempEnt, valveEnt, boilerEnt, dryRunEnt].filter(
-      (e, i, arr) => Boolean(e) && arr.indexOf(e) === i
-    );
+    const entityIds = [
+      tempEnt,
+      realValveEnt,
+      secondValveEnt,
+      virtualEnt,
+      boilerEnt,
+      dryRunEnt,
+    ].filter((e, i, arr) => Boolean(e) && arr.indexOf(e) === i);
     if (entityIds.length === 0) return;
 
     const end = new Date();
@@ -3921,6 +3933,89 @@ class ZoneThermPopupDialog extends HTMLElement {
           align-items: stretch;
           justify-content: center;
           gap: 6px;
+        }
+        .chart-panel.expandable .chart-svg-wrap,
+        .chart-panel.expandable .chart-head {
+          cursor: pointer;
+        }
+        .chart-panel.expandable:hover {
+          border-color: rgba(100, 181, 246, 0.35);
+        }
+        .chart-head-right {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .chart-expand-icon {
+          --mdc-icon-size: 16px;
+          color: #64b5f6;
+          opacity: 0.85;
+        }
+        .chart-modal-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 30;
+          background: rgba(0, 0, 0, 0.78);
+          backdrop-filter: blur(6px);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+          box-sizing: border-box;
+        }
+        .chart-modal {
+          width: min(95vw, 1080px);
+          max-height: 92vh;
+          overflow-y: auto;
+          background: #181a1f;
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          border-radius: 22px;
+          padding: 18px 20px;
+          box-sizing: border-box;
+          box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .chart-modal-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .chart-modal-title {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+        }
+        .chart-modal-title strong {
+          font-size: 16px;
+          color: #f5f5f5;
+        }
+        .chart-modal-title span {
+          font-size: 12px;
+          color: #9e9e9e;
+        }
+        .chart-hover-bar {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px 14px;
+          min-height: 24px;
+          padding: 6px 12px;
+          border-radius: 10px;
+          background: rgba(255, 255, 255, 0.04);
+          border: 1px solid rgba(255, 255, 255, 0.07);
+          font-size: 12px;
+          color: #b4becb;
+        }
+        .chart-hover-bar strong {
+          color: #f2f2f2;
+        }
+        .chart-modal svg {
+          cursor: crosshair;
+          touch-action: none;
         }
         .chart-legend {
           display: flex;
@@ -6210,20 +6305,34 @@ class ZoneThermPopupDialog extends HTMLElement {
       panel.appendChild(head);
       panel.appendChild(frame);
     } else {
+      panel.classList.add("expandable");
+      const expandHint = cs ? "Kliknutím zvětšit" : "Click to expand";
       const head = document.createElement("div");
       head.className = "chart-head";
+      head.title = expandHint;
       const lbl = document.createElement("span");
       lbl.textContent = cs
         ? "Vývoj teploty a ventilu (24 h)"
         : "24h Temperature & Valve History";
+      const rightMeta = document.createElement("span");
+      rightMeta.className = "chart-head-right";
       const range = document.createElement("span");
       range.dataset.chartStats = "1";
+      const expandIcon = document.createElement("ha-icon");
+      expandIcon.className = "chart-expand-icon";
+      expandIcon.setAttribute("icon", "mdi:arrow-expand");
+      rightMeta.appendChild(range);
+      rightMeta.appendChild(expandIcon);
       head.appendChild(lbl);
-      head.appendChild(range);
+      head.appendChild(rightMeta);
 
       const svgWrap = document.createElement("div");
       svgWrap.className = "chart-svg-wrap";
+      svgWrap.title = expandHint;
       svgWrap.innerHTML = `<div class="chart-empty">${cs ? "Načítání historie…" : "Loading 24h history…"}</div>`;
+
+      head.addEventListener("click", () => this._openExpandedChart());
+      svgWrap.addEventListener("click", () => this._openExpandedChart());
 
       panel.appendChild(head);
       panel.appendChild(svgWrap);
@@ -6232,15 +6341,16 @@ class ZoneThermPopupDialog extends HTMLElement {
     body.appendChild(roomSec);
   }
 
-  _renderHistoryChart() {
-    const wrap = this.shadowRoot.querySelector(".chart-svg-wrap");
-    const statsEl = this.shadowRoot.querySelector("[data-chart-stats]");
-    if (!wrap) return;
+  _buildHistoryChartModel() {
     const cs = isCzech(this._hass);
     const tempEnt = this._config.temp_entity;
-    const valveEnt =
+    const realValveEnt = this._config.valve_entity;
+    const secondValveEnt =
+      this._config.valve_entity_2 || this._config.valve_right_entity;
+    const virtualEnt =
       this._config.virtual_valve_entity || this._config.virtual_entity;
     const dryRunEnt = this._config.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
+    const dryRunOn = this._hass?.states?.[dryRunEnt]?.state === "on";
     const dryAttrs = this._hass?.states?.[dryRunEnt]?.attributes || {};
     const boilerEnt = this._config.boiler_entity || dryAttrs.boiler_entity;
 
@@ -6252,40 +6362,70 @@ class ZoneThermPopupDialog extends HTMLElement {
     const ptState = (pt) => pt.s ?? pt.state;
     const ptAttr = (pt, key) => pt.a?.[key] ?? pt.attributes?.[key];
 
-    const tempHist = (this._historyData?.[tempEnt] || [])
-      .map((pt) => ({ t: ptMs(pt), v: parseFloat(ptState(pt)) }))
-      .filter((pt) => Number.isFinite(pt.t) && Number.isFinite(pt.v))
-      .sort((a, b) => a.t - b.t);
+    const mapNumeric = (raw, getter) =>
+      (raw || [])
+        .map((pt) => {
+          const rawVal = getter(pt);
+          if (rawVal === null || rawVal === undefined) return null;
+          const v = parseFloat(rawVal);
+          const t = ptMs(pt);
+          return Number.isFinite(t) && Number.isFinite(v) ? { t, v } : null;
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.t - b.t);
 
-    const valveRaw = this._historyData?.[valveEnt] || [];
-    const valveHist = valveRaw
-      .map((pt) => ({ t: ptMs(pt), v: parseFloat(ptState(pt)) }))
-      .filter((pt) => Number.isFinite(pt.t) && Number.isFinite(pt.v))
-      .sort((a, b) => a.t - b.t);
+    const tempHist = mapNumeric(this._historyData?.[tempEnt], ptState);
 
-    const targetHist = valveRaw
-      .map((pt) => {
-        const tv = parseFloat(ptAttr(pt, "target_temp"));
-        return { t: ptMs(pt), v: tv };
-      })
-      .filter((pt) => Number.isFinite(pt.t) && Number.isFinite(pt.v))
-      .sort((a, b) => a.t - b.t);
+    const virtualRaw = this._historyData?.[virtualEnt] || [];
+    const targetHist = mapNumeric(virtualRaw, (pt) =>
+      ptAttr(pt, "target_temp")
+    );
+    const realPrimaryHist = mapNumeric(
+      this._historyData?.[realValveEnt],
+      ptState
+    );
+    const realSecondHist = mapNumeric(
+      this._historyData?.[secondValveEnt],
+      ptState
+    );
+    const simHist = mapNumeric(virtualRaw, (pt) =>
+      ptAttr(pt, "simulated_valve")
+    );
+    const virtualDemandHist = mapNumeric(virtualRaw, ptState);
 
-    if (tempHist.length < 1 && valveHist.length < 1) {
-      wrap.innerHTML = `<div class="chart-empty">${
-        cs
-          ? "Zatím není dostatek historických dat za 24 h (v nastavení místnosti lze vložit i vlastní URL grafu)."
-          : "Not enough 24h history points yet (you can also set a custom chart URL in room settings)."
-      }</div>`;
-      return;
+    const valveHist = dryRunOn
+      ? simHist.length
+        ? simHist
+        : realPrimaryHist.length
+          ? realPrimaryHist
+          : virtualDemandHist
+      : realPrimaryHist.length
+        ? realPrimaryHist
+        : simHist.length
+          ? simHist
+          : virtualDemandHist;
+    const secondValveHist =
+      !dryRunOn && realPrimaryHist.length ? realSecondHist : [];
+
+    if (
+      tempHist.length < 1 &&
+      valveHist.length < 1 &&
+      secondValveHist.length < 1
+    ) {
+      return null;
     }
 
-    const fallbackMinT = tempHist[0]?.t ?? valveHist[0]?.t ?? Date.now() - 24 * 3600 * 1000;
+    const fallbackMinT =
+      tempHist[0]?.t ??
+      valveHist[0]?.t ??
+      secondValveHist[0]?.t ??
+      Date.now() - 24 * 3600 * 1000;
     const minT = this._historyRange?.start ?? fallbackMinT;
     const maxT = Math.max(
       this._historyRange?.end ?? Date.now(),
       tempHist[tempHist.length - 1]?.t ?? 0,
-      valveHist[valveHist.length - 1]?.t ?? 0
+      valveHist[valveHist.length - 1]?.t ?? 0,
+      secondValveHist[secondValveHist.length - 1]?.t ?? 0
     );
     const spanT = Math.max(1, maxT - minT);
 
@@ -6334,12 +6474,73 @@ class ZoneThermPopupDialog extends HTMLElement {
     const maxV = Math.max(minV + 1, Math.ceil((rawMaxV + 0.3) * 2) / 2);
     const spanV = Math.max(1, maxV - minV);
 
-    const W = 480;
-    const H = 185;
-    const padL = 34;
-    const padR = 30;
-    const padT = 10;
-    const padB = 22;
+    return {
+      cs,
+      boilerEnt,
+      tempHist,
+      targetHist,
+      valveHist,
+      secondValveHist,
+      boilerIntervals,
+      tempVals,
+      minT,
+      maxT,
+      spanT,
+      minV,
+      maxV,
+      spanV,
+    };
+  }
+
+  _buildHistoryChartMarkup(model, expanded = false) {
+    const {
+      cs,
+      boilerEnt,
+      tempHist,
+      targetHist,
+      valveHist,
+      secondValveHist,
+      boilerIntervals,
+      minT,
+      maxT,
+      spanT,
+      minV,
+      maxV,
+      spanV,
+    } = model;
+
+    const dims = expanded
+      ? {
+          W: 920,
+          H: 360,
+          padL: 44,
+          padR: 40,
+          padT: 16,
+          padB: 28,
+          gridYs: [0, 0.25, 0.5, 0.75, 1],
+          timeFracs: [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1],
+          fontSize: 11.5,
+          tempW: 2.6,
+          targetW: 2.0,
+          valveW: 2.0,
+          valve2W: 1.7,
+        }
+      : {
+          W: 480,
+          H: 185,
+          padL: 34,
+          padR: 30,
+          padT: 10,
+          padB: 22,
+          gridYs: [0, 0.5, 1],
+          timeFracs: [0, 0.25, 0.5, 0.75, 1],
+          fontSize: 9.5,
+          tempW: 2.2,
+          targetW: 1.7,
+          valveW: 1.5,
+          valve2W: 1.3,
+        };
+    const { W, H, padL, padR, padT, padB, gridYs, timeFracs, fontSize } = dims;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const baseY = H - padB;
@@ -6368,7 +6569,6 @@ class ZoneThermPopupDialog extends HTMLElement {
       return d;
     };
 
-    const gridYs = [0, 0.5, 1];
     const gridSvg = gridYs
       .map((frac) => {
         const y = (padT + frac * plotH).toFixed(1);
@@ -6376,8 +6576,8 @@ class ZoneThermPopupDialog extends HTMLElement {
         const pctTick = Math.round((1 - frac) * 100);
         return `
           <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.07)" stroke-dasharray="3,3" stroke-width="1" />
-          <text x="${padL - 5}" y="${Number(y) + 3}" fill="#8e9aa8" font-size="9.5" text-anchor="end">${formatTemp(tempTick, this._hass, 1)}°</text>
-          <text x="${W - padR + 5}" y="${Number(y) + 3}" fill="#64b5f6" font-size="9.5" text-anchor="start">${pctTick}%</text>
+          <text x="${padL - 5}" y="${Number(y) + 3.5}" fill="#8e9aa8" font-size="${fontSize}" text-anchor="end">${formatTemp(tempTick, this._hass, 1)}°</text>
+          <text x="${W - padR + 5}" y="${Number(y) + 3.5}" fill="#64b5f6" font-size="${fontSize}" text-anchor="start">${pctTick}%</text>
         `;
       })
       .join("");
@@ -6388,12 +6588,12 @@ class ZoneThermPopupDialog extends HTMLElement {
       const mm = String(d.getMinutes()).padStart(2, "0");
       return `${hh}:${mm}`;
     };
-    const timeSvg = [0, 0.25, 0.5, 0.75, 1]
+    const timeSvg = timeFracs
       .map((frac) => {
         const t = minT + frac * spanT;
         const x = (padL + frac * plotW).toFixed(1);
         const anchor = frac === 0 ? "start" : frac === 1 ? "end" : "middle";
-        return `<text x="${x}" y="${H - 5}" fill="#7f8b99" font-size="9.5" text-anchor="${anchor}">${formatClock(t)}</text>`;
+        return `<text x="${x}" y="${H - 6}" fill="#7f8b99" font-size="${fontSize}" text-anchor="${anchor}">${formatClock(t)}</text>`;
       })
       .join("");
 
@@ -6408,12 +6608,9 @@ class ZoneThermPopupDialog extends HTMLElement {
 
     const valveAreaD = buildStepPath(valveHist, toValveY, true);
     const valveLineD = buildStepPath(valveHist, toValveY, false);
+    const secondValveLineD = buildStepPath(secondValveHist, toValveY, false);
     const targetLineD = buildStepPath(targetHist, toTempY, false);
     const tempLineD = buildStepPath(tempHist, toTempY, false);
-
-    if (statsEl && tempVals.length) {
-      statsEl.textContent = `${formatTemp(Math.min(...tempVals), this._hass)} – ${formatTemp(Math.max(...tempVals), this._hass)} °C`;
-    }
 
     const legendItems = [
       tempHist.length
@@ -6425,6 +6622,9 @@ class ZoneThermPopupDialog extends HTMLElement {
       valveHist.length
         ? `<span class="legend-item"><span class="legend-swatch" style="background:#42a5f5;"></span>${cs ? "Ventil (%)" : "Valve (%)"}</span>`
         : "",
+      secondValveHist.length
+        ? `<span class="legend-item"><span class="legend-swatch" style="background:#26c6da;"></span>${cs ? "Ventil 2 (%)" : "Valve 2 (%)"}</span>`
+        : "",
       boilerEnt || boilerIntervals.length
         ? `<span class="legend-item"><span class="legend-swatch band" style="background:rgba(212,132,42,0.42);"></span>${cs ? "Běh kotle" : "Boiler ON"}</span>`
         : "",
@@ -6432,18 +6632,179 @@ class ZoneThermPopupDialog extends HTMLElement {
       .filter(Boolean)
       .join("");
 
-    wrap.innerHTML = `
+    const crosshairSvg = expanded
+      ? `<line class="chart-crosshair" x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-dasharray="4,3" style="display:none;" />`
+      : "";
+
+    const html = `
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
         ${boilerBandsSvg}
         ${gridSvg}
         ${valveAreaD ? `<path d="${valveAreaD}" fill="rgba(66, 165, 245, 0.1)" />` : ""}
-        ${valveLineD ? `<path d="${valveLineD}" fill="none" stroke="rgba(66, 165, 245, 0.85)" stroke-width="1.5" />` : ""}
-        ${targetLineD ? `<path d="${targetLineD}" fill="none" stroke="#ffd54f" stroke-width="1.7" />` : ""}
-        ${tempLineD ? `<path d="${tempLineD}" fill="none" stroke="#66bb6a" stroke-width="2.2" />` : ""}
+        ${valveLineD ? `<path d="${valveLineD}" fill="none" stroke="rgba(66, 165, 245, 0.85)" stroke-width="${dims.valveW}" />` : ""}
+        ${secondValveLineD ? `<path d="${secondValveLineD}" fill="none" stroke="rgba(38, 198, 218, 0.9)" stroke-width="${dims.valve2W}" stroke-dasharray="3,2" />` : ""}
+        ${targetLineD ? `<path d="${targetLineD}" fill="none" stroke="#ffd54f" stroke-width="${dims.targetW}" />` : ""}
+        ${tempLineD ? `<path d="${tempLineD}" fill="none" stroke="#66bb6a" stroke-width="${dims.tempW}" />` : ""}
+        ${crosshairSvg}
         ${timeSvg}
       </svg>
       <div class="chart-legend">${legendItems}</div>
     `;
+    return { html, dims: { W, padL, padR, plotW } };
+  }
+
+  _renderHistoryChart() {
+    const wrap = this.shadowRoot.querySelector(".chart-svg-wrap");
+    const statsEl = this.shadowRoot.querySelector("[data-chart-stats]");
+    if (!wrap) return;
+    const cs = isCzech(this._hass);
+    const model = this._buildHistoryChartModel();
+    if (!model) {
+      wrap.innerHTML = `<div class="chart-empty">${
+        cs
+          ? "Zatím není dostatek historických dat za 24 h (v nastavení místnosti lze vložit i vlastní URL grafu)."
+          : "Not enough 24h history points yet (you can also set a custom chart URL in room settings)."
+      }</div>`;
+      return;
+    }
+    if (statsEl && model.tempVals.length) {
+      statsEl.textContent = `${formatTemp(Math.min(...model.tempVals), this._hass)} – ${formatTemp(Math.max(...model.tempVals), this._hass)} °C`;
+    }
+    wrap.innerHTML = this._buildHistoryChartMarkup(model, false).html;
+  }
+
+  _closeExpandedChart() {
+    const existing = this.shadowRoot?.querySelector(".chart-modal-backdrop");
+    if (existing) existing.remove();
+  }
+
+  _openExpandedChart() {
+    const model = this._buildHistoryChartModel();
+    if (!model) return;
+    this._closeExpandedChart();
+    const { cs } = model;
+    const cfg = this._config || {};
+    const roomTitle = cfg.room_name || cfg.name || (cs ? "Místnost" : "Room");
+    const rangeText = model.tempVals.length
+      ? `${formatTemp(Math.min(...model.tempVals), this._hass)} – ${formatTemp(Math.max(...model.tempVals), this._hass)} °C`
+      : "";
+    const { html, dims } = this._buildHistoryChartMarkup(model, true);
+    const idleHint = cs
+      ? "Najeďte myší nebo prstem po grafu pro přesné hodnoty v čase"
+      : "Hover or drag along the chart for exact values over time";
+
+    const backdrop = document.createElement("div");
+    backdrop.className = "chart-modal-backdrop";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.innerHTML = `
+      <div class="chart-modal">
+        <div class="chart-modal-head">
+          <div class="chart-modal-title">
+            <strong>${escapeHtml(roomTitle)} — ${cs ? "Vývoj teploty a ventilu (24 h)" : "24h Temperature & Valve History"}</strong>
+            ${rangeText ? `<span>${escapeHtml(rangeText)}</span>` : ""}
+          </div>
+          <button class="close-btn" type="button" aria-label="${cs ? "Zavřít" : "Close"}">
+            <ha-icon icon="mdi:close"></ha-icon>
+          </button>
+        </div>
+        <div class="chart-hover-bar">${idleHint}</div>
+        <div class="chart-modal-body">${html}</div>
+      </div>
+    `;
+    backdrop.addEventListener("click", (ev) => {
+      if (ev.target === backdrop) this._closeExpandedChart();
+    });
+    backdrop
+      .querySelector(".close-btn")
+      .addEventListener("click", () => this._closeExpandedChart());
+
+    const svgEl = backdrop.querySelector("svg");
+    const hoverBar = backdrop.querySelector(".chart-hover-bar");
+    const crosshair = backdrop.querySelector(".chart-crosshair");
+
+    const stepValueAt = (pts, t) => {
+      if (!pts.length || t < pts[0].t) return null;
+      let val = pts[0].v;
+      for (let i = 1; i < pts.length; i += 1) {
+        if (pts[i].t > t) break;
+        val = pts[i].v;
+      }
+      return val;
+    };
+    const isBoilerOnAt = (intervals, t) =>
+      intervals.some(([s, e]) => t >= s && t <= e);
+
+    const updateHover = (clientX) => {
+      if (!svgEl || !hoverBar || !crosshair) return;
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return;
+      const rawX = ((clientX - rect.left) / rect.width) * dims.W;
+      const svgX = Math.max(dims.padL, Math.min(dims.W - dims.padR, rawX));
+      crosshair.setAttribute("x1", svgX.toFixed(1));
+      crosshair.setAttribute("x2", svgX.toFixed(1));
+      crosshair.style.display = "block";
+
+      const t =
+        model.minT + ((svgX - dims.padL) / dims.plotW) * model.spanT;
+      const d = new Date(t);
+      const clock = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      const tempV = stepValueAt(model.tempHist, t);
+      const targetV = stepValueAt(model.targetHist, t);
+      const valve1V = stepValueAt(model.valveHist, t);
+      const valve2V = stepValueAt(model.secondValveHist, t);
+      const boilerOn = isBoilerOnAt(model.boilerIntervals, t);
+
+      const parts = [`<strong>${clock}</strong>`];
+      if (tempV !== null) {
+        parts.push(
+          `<span style="color:#66bb6a;">${cs ? "Teplota" : "Temp"}: <strong>${formatTemp(tempV, this._hass, 1)} °C</strong></span>`
+        );
+      }
+      if (targetV !== null) {
+        parts.push(
+          `<span style="color:#ffd54f;">${cs ? "Cílová" : "Target"}: <strong>${formatTemp(targetV, this._hass, 1)} °C</strong></span>`
+        );
+      }
+      if (valve1V !== null) {
+        parts.push(
+          `<span style="color:#42a5f5;">${cs ? "Ventil" : "Valve"}: <strong>${Math.round(valve1V)}%</strong></span>`
+        );
+      }
+      if (valve2V !== null) {
+        parts.push(
+          `<span style="color:#26c6da;">${cs ? "Ventil 2" : "Valve 2"}: <strong>${Math.round(valve2V)}%</strong></span>`
+        );
+      }
+      if (model.boilerEnt || model.boilerIntervals.length) {
+        parts.push(
+          `<span style="color:${boilerOn ? "#ffb74d" : "#8e9aa8"};">${cs ? "Kotel" : "Boiler"}: <strong>${boilerOn ? (cs ? "ZAP" : "ON") : cs ? "VYP" : "OFF"}</strong></span>`
+        );
+      }
+      hoverBar.innerHTML = parts.join("");
+    };
+
+    const resetHover = () => {
+      if (crosshair) crosshair.style.display = "none";
+      if (hoverBar) hoverBar.textContent = idleHint;
+    };
+
+    if (svgEl) {
+      svgEl.addEventListener("mousemove", (ev) => updateHover(ev.clientX));
+      svgEl.addEventListener("mouseleave", resetHover);
+      svgEl.addEventListener(
+        "touchmove",
+        (ev) => {
+          if (ev.touches && ev.touches[0]) {
+            updateHover(ev.touches[0].clientX);
+          }
+        },
+        { passive: true }
+      );
+      svgEl.addEventListener("touchend", resetHover);
+    }
+
+    this.shadowRoot.appendChild(backdrop);
   }
 
   _update() {

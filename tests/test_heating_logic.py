@@ -1040,7 +1040,7 @@ async def test_frontend_registration_storage_and_yaml_modes(
     matching = [item for item in items if item.get("url") == LOVELACE_RESOURCE_URL]
     assert len(matching) == 1
     assert matching[0]["type"] == "module"
-    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.4"
+    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.6"
 
     from pathlib import Path
 
@@ -1061,6 +1061,11 @@ async def test_frontend_registration_storage_and_yaml_modes(
     assert 'type: "custom:zonetherm-header-card",' in js_source
     assert 'type: "custom:zonetherm-pill-card",' in js_source
     assert 'type: "custom:heating-schedule-card",' in js_source
+    assert "const realValveEnt = this._config.valve_entity;" in js_source
+    assert 'ptAttr(pt, "simulated_valve")' in js_source
+    assert "secondValveLineD" in js_source
+    assert "_openExpandedChart" in js_source
+    assert "chart-modal-backdrop" in js_source
 
     await async_register_frontend(hass)
     items_after = lovelace_data.resources.async_items()
