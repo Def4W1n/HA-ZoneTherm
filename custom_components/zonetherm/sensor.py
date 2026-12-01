@@ -180,6 +180,9 @@ class ZoneThermVirtualValveSensor(ZoneThermBaseSensor):
             "flow_protection_active": (
                 zone_state.flow_protection_active if zone_state is not None else False
             ),
+            "maintaining_temp": (
+                zone_state.maintaining_temp if zone_state is not None else False
+            ),
             "current_temp": (
                 zone_state.current_temp if zone_state is not None else None
             ),

@@ -42,6 +42,7 @@ from .const import (
     CONF_AUTO_LEARN_ENABLED,
     CONF_BATTERY_ENTITY,
     CONF_BATTERY_ENTITY_2,
+    CONF_BOILER_COOLDOWN_MINUTES,
     CONF_BOILER_ENTITY,
     CONF_BOILER_HEARTBEAT_MINUTES,
     CONF_BOILER_RELAY_MODE,
@@ -94,6 +95,7 @@ from .const import (
     DEFAULT_ANTI_SEIZE_ENABLED,
     DEFAULT_AUTO_LEARN_ENABLED,
     resolve_zone_battery_entities,
+    DEFAULT_BOILER_COOLDOWN_MINUTES,
     DEFAULT_BOILER_HEARTBEAT_MINUTES,
     DEFAULT_BOILER_RELAY_MODE,
     DEFAULT_BOOST_DURATION_MINUTES,
@@ -125,6 +127,7 @@ from .const import (
     ENTRY_TYPE_APARTMENT,
     ENTRY_TYPE_GLOBAL,
     MAX_ANTI_FREEZE_TEMP,
+    MAX_BOILER_COOLDOWN_MINUTES,
     MAX_BOILER_HEARTBEAT_MINUTES,
     MAX_COEFFICIENT,
     MAX_DAY_OVERHEAT_OFFSET,
@@ -213,6 +216,7 @@ class ZoneRuntimeState:
     trv_unavailable: bool = False
     window_sensor_unavailable: bool = False
     flow_protection_active: bool = False
+    maintaining_temp: bool = False
     boost_active: bool = False
     boost_remaining_minutes: int = 0
     boost_until: str | None = None
@@ -233,6 +237,8 @@ class HeatingData:
     outdoor_factor: float = 1.0
     boiler_hold_reason: str | None = None
     boiler_hold_remaining_seconds: int = 0
+    boiler_cooldown_active: bool = False
+    boiler_cooldown_remaining_seconds: int = 0
     boiler_unavailable: bool = False
     flow_protection_active: bool = False
     total_valve_open_percent: int = 0
@@ -403,11 +409,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         self._desired_boiler_on: bool = False
         self._boiler_hold_reason: str | None = None
         self._boiler_hold_remaining_seconds: int = 0
+        self._boiler_cooldown_active: bool = False
+        self._boiler_cooldown_remaining_seconds: int = 0
         self._flow_protection_active: bool = False
         self._flow_boosted_zones: set[str] = set()
         self._total_valve_open_percent: int = 0
         self._active_cycle_zones: set[str] = set()
         self._pending_anti_short_cycle_timer: CALLBACK_TYPE | None = None
+        self._pending_boiler_cooldown_timer: CALLBACK_TYPE | None = None
         self._pending_heartbeat_timer: CALLBACK_TYPE | None = None
         self._boiler_off_since: datetime | None = None
         self._loss_sample_start: dict[str, tuple[datetime, float]] = {}
@@ -1229,7 +1238,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
 
     @property
     def min_boiler_off_minutes(self) -> int:
-        """Return configured minimum boiler cooldown time (minutes)."""
+        """Return configured minimum boiler off pause time (minutes)."""
         raw = self.global_data.get(
             CONF_MIN_BOILER_OFF_MINUTES, DEFAULT_MIN_BOILER_OFF_MINUTES
         )
@@ -1237,6 +1246,17 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             return max(0, min(MAX_MIN_BOILER_OFF_MINUTES, int(round(float(raw)))))
         except (TypeError, ValueError):
             return DEFAULT_MIN_BOILER_OFF_MINUTES
+
+    @property
+    def boiler_cooldown_minutes(self) -> int:
+        """Return configured boiler pump cooldown overrun duration (minutes)."""
+        raw = self.global_data.get(
+            CONF_BOILER_COOLDOWN_MINUTES, DEFAULT_BOILER_COOLDOWN_MINUTES
+        )
+        try:
+            return max(0, min(MAX_BOILER_COOLDOWN_MINUTES, int(round(float(raw)))))
+        except (TypeError, ValueError):
+            return DEFAULT_BOILER_COOLDOWN_MINUTES
 
     @property
     def min_total_valve_open(self) -> int:
@@ -1286,6 +1306,16 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         return self._boiler_hold_remaining_seconds
 
     @property
+    def boiler_cooldown_active(self) -> bool:
+        """Return True while post-shutoff boiler pump cooldown overrun is active."""
+        return self._boiler_cooldown_active
+
+    @property
+    def boiler_cooldown_remaining_seconds(self) -> int:
+        """Return remaining seconds for active boiler cooldown overrun."""
+        return self._boiler_cooldown_remaining_seconds
+
+    @property
     def boiler_unavailable(self) -> bool:
         """Return True if the configured boiler entity is missing, unavailable, or unknown."""
         return self._is_entity_unavailable(self.global_data.get(CONF_BOILER_ENTITY))
@@ -1318,6 +1348,42 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         self._pending_anti_short_cycle_timer = async_call_later(
             self.hass, max(1.0, delay_seconds), _on_hold_done
         )
+
+    def _cancel_boiler_cooldown(self) -> None:
+        """Cancel any scheduled re-evaluation for boiler cooldown expiry."""
+        if self._pending_boiler_cooldown_timer is not None:
+            self._pending_boiler_cooldown_timer()
+            self._pending_boiler_cooldown_timer = None
+
+    def _schedule_boiler_cooldown(self, delay_seconds: float) -> None:
+        """Schedule evaluation when post-shutoff boiler cooldown overrun finishes."""
+        self._cancel_boiler_cooldown()
+
+        @callback
+        def _on_cooldown_done(_now: datetime) -> None:
+            self._pending_boiler_cooldown_timer = None
+            self.hass.async_create_task(self.async_refresh())
+
+        self._pending_boiler_cooldown_timer = async_call_later(
+            self.hass, max(1.0, delay_seconds), _on_cooldown_done
+        )
+
+    def _resolve_boiler_cooldown(
+        self, now_utc: datetime, *, boiler_on_now: bool, desired_boiler_on: bool
+    ) -> tuple[bool, int]:
+        """Return (active, remaining_seconds) for post-shutoff boiler pump overrun."""
+        cooldown_sec = self.boiler_cooldown_minutes * 60
+        if (
+            cooldown_sec <= 0
+            or boiler_on_now
+            or desired_boiler_on
+            or self.last_boiler_off_time is None
+        ):
+            return False, 0
+        elapsed = (now_utc - self.last_boiler_off_time).total_seconds()
+        if 0.0 <= elapsed < cooldown_sec:
+            return True, max(1, int(math.ceil(cooldown_sec - elapsed)))
+        return False, 0
 
     def _cancel_heartbeat(self) -> None:
         """Cancel any scheduled failsafe boiler heartbeat timer."""
@@ -1697,6 +1763,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             if unsub := self._pending_holiday_timers.pop(timer_key, None):
                 unsub()
         self._cancel_anti_short_cycle()
+        self._cancel_boiler_cooldown()
         self._cancel_heartbeat()
         if self._state_unsub is not None:
             self._state_unsub()
@@ -2614,11 +2681,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
 
             self._cancel_boiler_start()
             self._cancel_anti_short_cycle()
+            self._cancel_boiler_cooldown()
             self._cancel_heartbeat()
             self._prev_boiler_on = False if not boiler_on else self._prev_boiler_on
             self._desired_boiler_on = False
             self._boiler_hold_reason = None
             self._boiler_hold_remaining_seconds = 0
+            self._boiler_cooldown_active = False
+            self._boiler_cooldown_remaining_seconds = 0
             self._flow_protection_active = False
             self._flow_boosted_zones.clear()
             self._maybe_start_anti_seize()
@@ -2908,6 +2978,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 zid: bool(boost_active_map.get(zid) or anti_freeze_map.get(zid))
                 for zid in zone_metrics
             }
+            pre_cooldown_active, _ = self._resolve_boiler_cooldown(
+                now_utc, boiler_on_now=boiler_on, desired_boiler_on=desired_boiler_on
+            )
             await self._async_handle_mixed_schedule(
                 zones=zones,
                 group_ids=group_ids,
@@ -2926,8 +2999,29 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 desired_boiler_on=desired_boiler_on,
                 hungry_count=hungry_count,
                 now_utc=now_utc,
+                cooldown_active=pre_cooldown_active,
             )
 
+            boiler_running_now = (
+                self.simulated_boiler_on
+                if self.dry_run
+                else self._read_bool(data_cfg.get(CONF_BOILER_ENTITY)) is True
+            )
+            cooldown_active, cooldown_rem = self._resolve_boiler_cooldown(
+                now_utc,
+                boiler_on_now=boiler_running_now,
+                desired_boiler_on=desired_boiler_on,
+            )
+            self._boiler_cooldown_active = cooldown_active
+            self._boiler_cooldown_remaining_seconds = cooldown_rem
+            if cooldown_active:
+                self._schedule_boiler_cooldown(cooldown_rem)
+            else:
+                self._cancel_boiler_cooldown()
+
+            circulation_active = (
+                desired_boiler_on or boiler_running_now or cooldown_active
+            )
             flow_active, total_open = await self._async_apply_flow_safeguard(
                 zones=zones,
                 planned_valves=planned_valves,
@@ -2935,17 +3029,12 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 window_open_map=eff_window_map,
                 post_vent_map=eff_post_vent_map,
                 temp_failed_map=temp_failed_map,
-                desired_boiler_on=desired_boiler_on,
+                desired_boiler_on=circulation_active,
                 now_utc=now_utc,
             )
             self._flow_protection_active = flow_active
             self._total_valve_open_percent = total_open
 
-            boiler_running_now = (
-                self.simulated_boiler_on
-                if self.dry_run
-                else self._read_bool(data_cfg.get(CONF_BOILER_ENTITY)) is True
-            )
             self._update_self_learning(
                 zones=zones,
                 zone_metrics=zone_metrics,
@@ -2962,13 +3051,27 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             await self._async_update_failsafe_heartbeat(desired_boiler_on, now_utc)
         else:
             self._cancel_anti_short_cycle()
+            self._cancel_boiler_cooldown()
             self._cancel_heartbeat()
+            self._boiler_cooldown_active = False
+            self._boiler_cooldown_remaining_seconds = 0
             self._flow_protection_active = False
             self._flow_boosted_zones.clear()
             self._total_valve_open_percent = sum(
                 self._current_zone_valve(z) * (2 if z.get(CONF_SECONDARY_VALVE) else 1)
                 for z in zones
             )
+
+        boiler_running_final = (
+            self.simulated_boiler_on
+            if self.dry_run
+            else self._read_bool(data_cfg.get(CONF_BOILER_ENTITY)) is True
+        )
+        final_planned_valves = (
+            planned_valves
+            if season_on is True
+            else {z[CONF_ZONE_ID]: self._current_zone_valve(z) for z in zones}
+        )
 
         # Build runtime state snapshot for entities
         zone_states = {}
@@ -2987,6 +3090,40 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 )
             else:
                 predicted_morning = None
+
+            is_night_locked = (
+                gid in self._night_locked_groups
+                and bool(zone.get(CONF_NIGHT_LOCK_ENABLED, DEFAULT_NIGHT_LOCK_ENABLED))
+                and not boost_active_map.get(zid)
+                and not anti_freeze_map.get(zid)
+            )
+            zone_planned = final_planned_valves.get(zid, 0)
+            is_maintaining = (
+                season_on is True
+                and zone_planned > 0
+                and not is_night_locked
+                and not temp_failed_map.get(zid)
+                and not eff_window_map.get(zid)
+                and not eff_post_vent_map.get(zid)
+                and not anti_freeze_map.get(zid)
+                and not boost_active_map.get(zid)
+                and zid not in self._flow_boosted_zones
+                and (
+                    (not boiler_running_final and not hungry_map.get(zid))
+                    or (
+                        boiler_running_final
+                        and (
+                            virtual_valves.get(zid, 0) == 0
+                            or (
+                                self.maintenance_valve_position > 0
+                                and zone_planned <= self.maintenance_valve_position
+                                and current_temp is not None
+                                and current_temp >= target_temp - self.delta_on - 1e-9
+                            )
+                        )
+                    )
+                )
+            )
 
             post_vent_until = post_vent_until_map[zid]
             boost_until = boost_until_map[zid]
@@ -3014,6 +3151,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     zone
                 ),
                 flow_protection_active=zid in self._flow_boosted_zones,
+                maintaining_temp=is_maintaining,
                 boost_active=boost_active_map[zid],
                 boost_remaining_minutes=boost_remaining_map[zid],
                 boost_until=(
@@ -3029,16 +3167,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 ),
             )
 
-        boiler_running_final = (
-            self.simulated_boiler_on
-            if self.dry_run
-            else self._read_bool(data_cfg.get(CONF_BOILER_ENTITY)) is True
-        )
-        final_planned_valves = (
-            planned_valves
-            if season_on is True
-            else {z[CONF_ZONE_ID]: self._current_zone_valve(z) for z in zones}
-        )
         await self._async_dispatch_notifications(
             zone_states=zone_states,
             planned_valves=final_planned_valves,
@@ -3052,6 +3180,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             outdoor_factor=outdoor_factor,
             boiler_hold_reason=self._boiler_hold_reason,
             boiler_hold_remaining_seconds=self._boiler_hold_remaining_seconds,
+            boiler_cooldown_active=self._boiler_cooldown_active,
+            boiler_cooldown_remaining_seconds=self._boiler_cooldown_remaining_seconds,
             boiler_unavailable=self.boiler_unavailable,
             flow_protection_active=self._flow_protection_active,
             total_valve_open_percent=self._total_valve_open_percent,
@@ -3409,11 +3539,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         desired_boiler_on: bool,
         hungry_count: int,
         now_utc: datetime,
+        cooldown_active: bool = False,
     ) -> None:
         """Handle per-apartment night locks alongside unlocked/daytime zones."""
         heating_active = desired_boiler_on
         for gid, in_night in group_in_night.items():
             if not in_night:
+                continue
+            if gid not in self._night_locked_groups and cooldown_active:
                 continue
             for z in zones:
                 zid = z[CONF_ZONE_ID]
@@ -3614,9 +3747,24 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             if not desired_boiler_on:
                 await self._async_set_boiler(False)
                 for zone in zones:
-                    await self._async_write_zone_valve(
-                        zone, 0, planned_valves, now_utc=now
-                    )
+                    zid = zone[CONF_ZONE_ID]
+                    if temp_failed_map.get(zid):
+                        await self._async_write_zone_valve(
+                            zone,
+                            SENSOR_OUTAGE_VALVE_POSITION,
+                            planned_valves,
+                            now_utc=now,
+                        )
+                    elif (
+                        zid in self._desired_zone_valves
+                        and zid not in self._flow_boosted_zones
+                    ):
+                        await self._async_write_zone_valve(
+                            zone,
+                            self._desired_zone_valves[zid],
+                            planned_valves,
+                            now_utc=now,
+                        )
                 self._cycle_peak_temps.clear()
                 return
 
@@ -3848,10 +3996,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                             SENSOR_OUTAGE_VALVE_POSITION,
                             planned_valves,
                             now_utc=now,
-                        )
-                    elif self._boiler_hold_reason == "min_off_active":
-                        await self._async_write_zone_valve(
-                            zone, 0, planned_valves, now_utc=now
                         )
                     elif (
                         zid in self._desired_zone_valves

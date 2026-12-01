@@ -1015,19 +1015,21 @@ async def test_boiler_stop_new_demand_live_entities_and_input_number(
     await hass.async_block_till_done()
     assert int(hass.states.get("number.bedroom_valve_position").state) >= 25
 
-    # Raise threshold to 2 and satisfy kitchen -> boiler stops and all valves close to 0%
+    # Raise threshold to 2 and satisfy kitchen -> boiler stops without closing valves to 0%
     await hass.services.async_call(
         "number",
         "set_value",
         {"entity_id": "number.zonetherm_rooms_threshold", "value": 2},
         blocking=True,
     )
+    service_recorder.clear()
     hass.states.async_set("sensor.kitchen_temp", "22.0")
     await hass.async_block_till_done()
     assert hass.states.get(TEST_BOILER_ENTITY).state == "off"
 
-    assert hass.states.get("number.kitchen_valve_position").state == "0"
-    assert hass.states.get("number.bedroom_valve_position").state == "0"
+    assert service_recorder.number_set_calls == []
+    assert int(hass.states.get("number.kitchen_valve_position").state) > 0
+    assert int(hass.states.get("number.bedroom_valve_position").state) >= 25
 
     assert (
         float(
@@ -1058,7 +1060,7 @@ async def test_frontend_registration_storage_and_yaml_modes(
     matching = [item for item in items if item.get("url") == LOVELACE_RESOURCE_URL]
     assert len(matching) == 1
     assert matching[0]["type"] == "module"
-    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.6"
+    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.7"
 
     from pathlib import Path
 
@@ -2493,7 +2495,7 @@ async def test_mixed_night_mode_locked_and_unlocked_zones(
         for c in service_recorder.number_set_calls
     )
 
-    # 3. Unlocked zones reach target -> boiler stops, unlocked valves close to 0%,
+    # 3. Unlocked zones reach target -> boiler stops without slamming unlocked valves to 0%,
     # while locked bedroom PRESERVES its 95% night position silently!
     service_recorder.clear()
     hass.states.async_set("sensor.living_room_temp", "20.2")
@@ -2502,9 +2504,10 @@ async def test_mixed_night_mode_locked_and_unlocked_zones(
     await hass.async_block_till_done()
 
     assert hass.states.get(TEST_BOILER_ENTITY).state == "off"
-    assert hass.states.get("number.living_room_valve_position").state == "0"
-    assert hass.states.get("number.office_valve_position").state == "0"
-    assert hass.states.get("number.hallway_valve_position").state == "0"
+    assert service_recorder.number_set_calls == []
+    assert int(hass.states.get("number.living_room_valve_position").state) >= 25
+    assert int(hass.states.get("number.office_valve_position").state) >= 25
+    assert int(hass.states.get("number.hallway_valve_position").state) >= 25
     assert hass.states.get("number.bedroom_valve_position").state == "95"
     assert not any(
         c.data.get("entity_id") == "number.bedroom_valve_position"
@@ -3505,13 +3508,19 @@ async def test_boiler_anti_short_cycling_and_flow_protection(
     assert layout["boiler_hold_reason"] == "min_run_active"
     assert layout["flow_protection_active"] is True
 
-    # 3. Advance past remaining min_boiler_run_minutes (2 + 8 = 10 min) -> boiler stops
+    # 3. Advance past remaining min_boiler_run_minutes (2 + 8 = 10 min) -> boiler stops,
+    # valves remain open for 3-min boiler cooldown overrun (>= 100% flow protected)
     freezer.tick(timedelta(minutes=8))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(TEST_BOILER_ENTITY).state == "off"
-    assert hass.states.get("number.living_room_valve_position").state == "0"
-    assert hass.states.get("number.bedroom_valve_position").state == "0"
+    assert int(hass.states.get("number.living_room_valve_position").state) + int(
+        hass.states.get("number.bedroom_valve_position").state
+    ) >= 100
+    assert (
+        hass.states.get("switch.zonetherm_dry_run").attributes["boiler_cooldown_active"]
+        is True
+    )
 
     # 4. Immediately drop room temperatures -> min_off_active blocks restart for 5 minutes
     service_recorder.clear()
@@ -6525,6 +6534,115 @@ async def test_daytime_maintenance_hold_overheat_shutoff_and_deficit_cap(
     hass.states.async_set("sensor.bedroom_temp", "20.7")
     await hass.async_block_till_done()
     assert int(hass.states.get("number.bedroom_valve_position").state) >= 25
+
+
+async def test_boiler_cooldown_overrun_maintaining_status_and_window_off_boiler(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Test 4b: valves stay open on boiler stop, 3-min cooldown defers night closing, maintaining_temp flag, and window ignored when boiler off."""
+    from custom_components.zonetherm.const import (
+        CONF_BOILER_COOLDOWN_MINUTES,
+        CONF_MAINTENANCE_VALVE_POSITION,
+    )
+    from custom_components.zonetherm.frontend import build_dashboard_layout
+
+    freezer.move_to(datetime(2026, 11, 30, 20, 55, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        {
+            **make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=21.0, eco_target=21.0),
+            CONF_VENTILATION_MODE: VENTILATION_MODE_WINDOW_SENSOR,
+            CONF_WINDOW_SENSORS: ["binary_sensor.kitchen_win"],
+        },
+        make_zone("bedroom", "Bedroom", coefficient=1.0, comfort_target=21.0, eco_target=21.0),
+    ]
+    hass.states.async_set("binary_sensor.kitchen_win", "off")
+    await _setup_integration(
+        hass,
+        zones,
+        dry_run=False,
+        boiler_on=False,
+        mode=MODE_COMFORT,
+        initial_temp=21.0,
+        global_extra={
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_MIN_TOTAL_VALVE_OPEN: 100,
+            CONF_MAINTENANCE_VALVE_POSITION: 15,
+            CONF_BOILER_COOLDOWN_MINUTES: 3,
+        },
+    )
+
+    # 1. Start boiler: bedroom heats at 95%, kitchen joins then hits target -> kitchen maintaining_temp=True
+    hass.states.async_set("sensor.bedroom_temp", "19.5")
+    hass.states.async_set("sensor.kitchen_temp", "20.0")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
+
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["maintaining_temp"]
+        is False
+    )
+    hass.states.async_set("sensor.kitchen_temp", "21.0")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.kitchen_valve_position").state == "15"
+    assert (
+        hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["maintaining_temp"]
+        is True
+    )
+
+    # 2. Bedroom finishes at 20:59 -> boiler stops, valves stay open (no 0% close), cooldown active for 3 min
+    freezer.move_to(datetime(2026, 11, 30, 20, 59, 0, tzinfo=PRAGUE_TZ))
+    service_recorder.clear()
+    hass.states.async_set("sensor.bedroom_temp", "21.0")
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "off"
+    assert service_recorder.number_set_calls == []
+    assert hass.states.get("number.kitchen_valve_position").state == "15"
+    assert hass.states.get("number.bedroom_valve_position").state == "95"
+    dry_attrs = hass.states.get("switch.zonetherm_dry_run").attributes
+    assert dry_attrs["boiler_cooldown_active"] is True
+    assert dry_attrs["boiler_cooldown_remaining_seconds"] == 180
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["maintaining_temp"]
+        is True
+    )
+    layout = build_dashboard_layout(hass)
+    assert layout["boiler_cooldown_active"] is True
+
+    # 3. Crossing 21:00 during active cooldown defers night-lock closing to protect pump flow
+    freezer.move_to(datetime(2026, 11, 30, 21, 0, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.zonetherm_dry_run").attributes["boiler_cooldown_active"] is True
+    assert int(hass.states.get("number.kitchen_valve_position").state) + int(
+        hass.states.get("number.bedroom_valve_position").state
+    ) >= 100
+
+    # 4. At 21:02:00 (3 min after 20:59:00), cooldown finishes and night lock engages cleanly
+    freezer.move_to(datetime(2026, 11, 30, 21, 2, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.zonetherm_dry_run").attributes["boiler_cooldown_active"] is False
+    assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is True
+
+    # 5. Daytime boiler completely off (after cooldown) -> opening window is ignored
+    freezer.move_to(datetime(2026, 12, 1, 12, 0, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.bedroom_temp", "21.0")
+    hass.states.async_set("sensor.kitchen_temp", "21.0")
+    await hass.async_block_till_done()
+    prev_kitchen = hass.states.get("number.kitchen_valve_position").state
+    service_recorder.clear()
+    hass.states.async_set("binary_sensor.kitchen_win", "on")
+    await hass.async_block_till_done()
+    assert service_recorder.number_set_calls == []
+    assert hass.states.get("number.kitchen_valve_position").state == prev_kitchen
+
 
 
 

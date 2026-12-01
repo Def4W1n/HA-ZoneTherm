@@ -76,7 +76,7 @@ import voluptuous as vol
 _LOGGER = logging.getLogger(__name__)
 
 FRONTEND_SCRIPT_URL = "/zonetherm/zonetherm-cards.js"
-FRONTEND_VERSION = "0.34.6"
+FRONTEND_VERSION = "0.34.7"
 LOVELACE_RESOURCE_URL = f"{FRONTEND_SCRIPT_URL}?v={FRONTEND_VERSION}"
 
 
@@ -259,6 +259,12 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     boiler_hold_remaining = (
         coordinator.boiler_hold_remaining_seconds if coordinator else 0
     )
+    boiler_cooldown_active = (
+        coordinator.boiler_cooldown_active if coordinator else False
+    )
+    boiler_cooldown_remaining = (
+        coordinator.boiler_cooldown_remaining_seconds if coordinator else 0
+    )
     boiler_unavailable = coordinator.boiler_unavailable if coordinator else False
     flow_protection_active = (
         coordinator.flow_protection_active if coordinator else False
@@ -392,6 +398,8 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     ]
     header_config["boiler_hold_reason"] = boiler_hold_reason
     header_config["boiler_hold_remaining_seconds"] = boiler_hold_remaining
+    header_config["boiler_cooldown_active"] = boiler_cooldown_active
+    header_config["boiler_cooldown_remaining_seconds"] = boiler_cooldown_remaining
     header_config["boiler_unavailable"] = boiler_unavailable
     header_config["flow_protection_active"] = flow_protection_active
     header_config["total_valve_open_percent"] = total_valve_open_percent
@@ -417,6 +425,8 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
         "unassigned_rooms": unassigned_rooms,
         "boiler_hold_reason": boiler_hold_reason,
         "boiler_hold_remaining_seconds": boiler_hold_remaining,
+        "boiler_cooldown_active": boiler_cooldown_active,
+        "boiler_cooldown_remaining_seconds": boiler_cooldown_remaining,
         "boiler_unavailable": boiler_unavailable,
         "flow_protection_active": flow_protection_active,
         "total_valve_open_percent": total_valve_open_percent,

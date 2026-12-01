@@ -1280,6 +1280,14 @@ class HeatingPillCard extends HTMLElement {
         .flow-alert-icon.visible {
           display: inline-flex;
         }
+        .maintenance-alert-icon {
+          display: none;
+          color: #4db6ac;
+          --mdc-icon-size: 15px;
+        }
+        .maintenance-alert-icon.visible {
+          display: inline-flex;
+        }
         .trv-alert-icon {
           display: none;
           color: #ff5252;
@@ -1631,6 +1639,11 @@ class HeatingPillCard extends HTMLElement {
                 class="flow-alert-icon"
                 icon="mdi:waves"
                 title="Opened for boiler minimum flow"
+              ></ha-icon>
+              <ha-icon
+                class="maintenance-alert-icon"
+                icon="mdi:thermometer-check"
+                title="Maintaining temperature"
               ></ha-icon>
             </div>
           </div>
@@ -2181,6 +2194,26 @@ class HeatingPillCard extends HTMLElement {
       );
       flowAlertEl.classList.toggle("visible", flowZoneActive);
     }
+    const maintainingTemp =
+      Boolean(virtualAttrs.maintaining_temp) &&
+      !heatingActive &&
+      !isWindowBlue &&
+      !sensorDisconnected &&
+      !antiFreezeActive &&
+      !flowZoneActive &&
+      stateKind !== "boost";
+    const maintenanceAlertEl = this.shadowRoot.querySelector(
+      ".maintenance-alert-icon"
+    );
+    if (maintenanceAlertEl) {
+      maintenanceAlertEl.setAttribute(
+        "title",
+        isCzech(hass)
+          ? `Udržování teploty (${vLeft}%)`
+          : `Maintaining temperature (${vLeft}%)`
+      );
+      maintenanceAlertEl.classList.toggle("visible", maintainingTemp);
+    }
 
     const currentTick = this.shadowRoot.querySelector(".current-tick");
     const currentLabel = this.shadowRoot.querySelector(".current-label");
@@ -2706,6 +2739,21 @@ class HeatingHeaderCard extends HTMLElement {
       hints.push(cs ? `Min. běh kotle${holdMins}` : `Min. run hold${holdMins}`);
     } else if (holdReason === "min_off_active") {
       hints.push(cs ? `Pauza kotle${holdMins}` : `Cooldown hold${holdMins}`);
+    }
+    const cooldownActive = Boolean(
+      dryAttrs.boiler_cooldown_active ?? cfg.boiler_cooldown_active
+    );
+    const cooldownRemSec = Number(
+      dryAttrs.boiler_cooldown_remaining_seconds ??
+        cfg.boiler_cooldown_remaining_seconds ??
+        0
+    );
+    const cooldownMins =
+      cooldownRemSec > 0 ? ` (${Math.ceil(cooldownRemSec / 60)} min)` : "";
+    if (cooldownActive && !boilerOn) {
+      hints.push(
+        cs ? `Doběh kotle${cooldownMins}` : `Boiler cooldown${cooldownMins}`
+      );
     }
     const flowActive = Boolean(
       dryAttrs.flow_protection_active ?? cfg.flow_protection_active

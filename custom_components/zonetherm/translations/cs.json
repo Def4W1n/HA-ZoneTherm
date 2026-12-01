@@ -104,12 +104,14 @@
             "data": {
               "min_boiler_run_minutes": "Minimální doba běhu kotle (minuty)",
               "min_boiler_off_minutes": "Minimální pauza po vypnutí kotle (minuty)",
+              "boiler_cooldown_minutes": "Doběh čerpadla po vypnutí kotle (minuty)",
               "min_total_valve_open": "Minimální součet otevření ventilů za chodu kotle (%)"
             },
             "data_description": {
               "min_boiler_run_minutes": "Zabraňuje cyklování tím, že udrží kotel zapnutý alespoň po tuto dobu od startu (0 = vypnuto).",
               "min_boiler_off_minutes": "Vynutí ochrannou pauzu po vypnutí kotle před dalším startem (0 = vypnuto).",
-              "min_total_valve_open": "Zajišťuje minimální průtok topnou soustavou tím, že během běhu kotle udrží součet otevření všech radiátorů alespoň na této hodnotě (100 % = jeden plně otevřený radiátor, 0 = vypnuto)."
+              "boiler_cooldown_minutes": "Doba po vypnutí kotle, po kterou zůstává aktivní ochrana minimálního průtoku a odkládá se noční zavírání ventilů na 0 %, aby mělo oběhové čerpadlo kotle volný průtok (výchozí: 3 min, 0 = vypnuto).",
+              "min_total_valve_open": "Zajišťuje minimální průtok topnou soustavou tím, že během běhu a doběhu kotle udrží součet otevření všech radiátorů alespoň na této hodnotě (100 % = jeden plně otevřený radiátor, 0 = vypnuto)."
             }
           },
           "night_protection": {
@@ -796,12 +798,14 @@
             "data": {
               "min_boiler_run_minutes": "Minimální doba běhu kotle (minuty)",
               "min_boiler_off_minutes": "Minimální pauza po vypnutí kotle (minuty)",
+              "boiler_cooldown_minutes": "Doběh čerpadla po vypnutí kotle (minuty)",
               "min_total_valve_open": "Minimální součet otevření ventilů za chodu kotle (%)"
             },
             "data_description": {
               "min_boiler_run_minutes": "Zabraňuje cyklování tím, že udrží kotel zapnutý alespoň po tuto dobu od startu (0 = vypnuto).",
               "min_boiler_off_minutes": "Vynutí ochrannou pauzu po vypnutí kotle před dalším startem (0 = vypnuto).",
-              "min_total_valve_open": "Zajišťuje minimální průtok topnou soustavou tím, že během běhu kotle udrží součet otevření všech radiátorů alespoň na této hodnotě (100 % = jeden plně otevřený radiátor, 0 = vypnuto)."
+              "boiler_cooldown_minutes": "Doba po vypnutí kotle, po kterou zůstává aktivní ochrana minimálního průtoku a odkládá se noční zavírání ventilů na 0 %, aby mělo oběhové čerpadlo kotle volný průtok (výchozí: 3 min, 0 = vypnuto).",
+              "min_total_valve_open": "Zajišťuje minimální průtok topnou soustavou tím, že během běhu a doběhu kotle udrží součet otevření všech radiátorů alespoň na této hodnotě (100 % = jeden plně otevřený radiátor, 0 = vypnuto)."
             }
           },
           "night_protection": {

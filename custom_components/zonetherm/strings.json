@@ -104,12 +104,14 @@
             "data": {
               "min_boiler_run_minutes": "Minimum Boiler Run Time (minutes)",
               "min_boiler_off_minutes": "Minimum Boiler Off Time (minutes)",
+              "boiler_cooldown_minutes": "Boiler Pump Cooldown Overrun (minutes)",
               "min_total_valve_open": "Minimum Total Valve Opening During Boiler Run (%)"
             },
             "data_description": {
               "min_boiler_run_minutes": "Prevents short-cycling by keeping the boiler running for at least this duration once started (0 = disabled).",
               "min_boiler_off_minutes": "Enforces a cooldown pause after the boiler stops before it can start again (0 = disabled).",
-              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running (100% = equivalent of one fully open radiator, 0 = disabled)."
+              "boiler_cooldown_minutes": "Duration after boiler shutoff during which minimum valve flow protection remains active and night-lock valve closing is deferred so the circulation pump can run freely (default: 3 min, 0 = disabled).",
+              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running or cooling down (100% = equivalent of one fully open radiator, 0 = disabled)."
             }
           },
           "night_protection": {
@@ -806,12 +808,14 @@
             "data": {
               "min_boiler_run_minutes": "Minimum Boiler Run Time (minutes)",
               "min_boiler_off_minutes": "Minimum Boiler Off Time (minutes)",
+              "boiler_cooldown_minutes": "Boiler Pump Cooldown Overrun (minutes)",
               "min_total_valve_open": "Minimum Total Valve Opening During Boiler Run (%)"
             },
             "data_description": {
               "min_boiler_run_minutes": "Prevents short-cycling by keeping the boiler running for at least this duration once started (0 = disabled).",
               "min_boiler_off_minutes": "Enforces a cooldown pause after the boiler stops before it can start again (0 = disabled).",
-              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running (100% = equivalent of one fully open radiator, 0 = disabled)."
+              "boiler_cooldown_minutes": "Duration after boiler shutoff during which minimum valve flow protection remains active and night-lock valve closing is deferred so the circulation pump can run freely (default: 3 min, 0 = disabled).",
+              "min_total_valve_open": "Ensures hydraulic flow by keeping the combined percentage of all open radiator valves at or above this threshold while the boiler is running or cooling down (100% = equivalent of one fully open radiator, 0 = disabled)."
             }
           },
           "night_protection": {

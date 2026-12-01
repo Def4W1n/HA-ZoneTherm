@@ -54,6 +54,7 @@ from .const import (
     CONF_AUTO_LEARN_ENABLED,
     CONF_BATTERY_ENTITY,
     CONF_BATTERY_ENTITY_2,
+    CONF_BOILER_COOLDOWN_MINUTES,
     CONF_BOILER_ENTITY,
     CONF_BOILER_HEARTBEAT_MINUTES,
     CONF_BOILER_RELAY_MODE,
@@ -107,6 +108,7 @@ from .const import (
     DEFAULT_ANTI_SEIZE_ENABLED,
     DEFAULT_APARTMENT_ICON,
     DEFAULT_AUTO_LEARN_ENABLED,
+    DEFAULT_BOILER_COOLDOWN_MINUTES,
     DEFAULT_BOILER_HEARTBEAT_MINUTES,
     DEFAULT_BOILER_RELAY_MODE,
     DEFAULT_COMFORT_TARGET,
@@ -138,6 +140,7 @@ from .const import (
     ENTRY_TYPE_APARTMENT,
     ENTRY_TYPE_GLOBAL,
     MAX_ANTI_FREEZE_TEMP,
+    MAX_BOILER_COOLDOWN_MINUTES,
     MAX_BOILER_HEARTBEAT_MINUTES,
     MAX_COEFFICIENT,
     MAX_DAY_OVERHEAT_OFFSET,
@@ -154,6 +157,7 @@ from .const import (
     MAX_UPDATE_INTERVAL,
     MAX_VENTILATION_TEMP_DROP,
     MIN_ANTI_FREEZE_TEMP,
+    MIN_BOILER_COOLDOWN_MINUTES,
     MIN_BOILER_HEARTBEAT_MINUTES,
     MIN_COEFFICIENT,
     MIN_DAY_OVERHEAT_OFFSET,
@@ -268,6 +272,7 @@ _GLOBAL_SECTION_KEYS: dict[str, tuple[str, ...]] = {
     SECTION_HARDWARE_PROTECTION: (
         CONF_MIN_BOILER_RUN_MINUTES,
         CONF_MIN_BOILER_OFF_MINUTES,
+        CONF_BOILER_COOLDOWN_MINUTES,
         CONF_MIN_TOTAL_VALVE_OPEN,
     ),
     SECTION_NIGHT_PROTECTION: (
@@ -649,6 +654,18 @@ def _global_schema(*, include_notification_controls: bool = False) -> vol.Schema
                         )
                     ),
                     vol.Optional(
+                        CONF_BOILER_COOLDOWN_MINUTES,
+                        default=DEFAULT_BOILER_COOLDOWN_MINUTES,
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=MIN_BOILER_COOLDOWN_MINUTES,
+                            max=MAX_BOILER_COOLDOWN_MINUTES,
+                            step=1,
+                            unit_of_measurement="min",
+                            mode=NumberSelectorMode.BOX,
+                        )
+                    ),
+                    vol.Optional(
                         CONF_MIN_TOTAL_VALVE_OPEN,
                         default=DEFAULT_MIN_TOTAL_VALVE_OPEN,
                     ): NumberSelector(
@@ -770,6 +787,7 @@ def _normalize_global_data(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_ROOMS_THRESHOLD,
         CONF_MIN_BOILER_RUN_MINUTES,
         CONF_MIN_BOILER_OFF_MINUTES,
+        CONF_BOILER_COOLDOWN_MINUTES,
         CONF_MIN_TOTAL_VALVE_OPEN,
         CONF_MAINTENANCE_VALVE_POSITION,
         CONF_BOILER_HEARTBEAT_MINUTES,
