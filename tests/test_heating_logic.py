@@ -6848,6 +6848,92 @@ async def test_boiler_start_near_target_maintenance_and_delta_off_maintaining(
     )
 
 
+async def test_flow_safeguard_preserves_desired_and_respects_night_lock(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Verify flow safeguard prefers unlocked zones, preserves desired valve, and pre-accounts night min flow."""
+    from custom_components.zonetherm.const import CONF_MAINTENANCE_VALVE_POSITION
+
+    freezer.move_to(datetime(2026, 11, 28, 20, 59, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        {**make_zone("locked_a", "Locked A", coefficient=1.0, night_loss_rate=0.05, comfort_target=21.0, eco_target=18.0), CONF_NIGHT_LOCK_ENABLED: True},
+        {**make_zone("locked_b", "Locked B", coefficient=1.0, night_loss_rate=0.05, comfort_target=21.0, eco_target=18.0), CONF_NIGHT_LOCK_ENABLED: True},
+        {**make_zone("day_room", "Day Room", coefficient=1.0, night_loss_rate=0.05, comfort_target=21.0, eco_target=18.0), CONF_NIGHT_LOCK_ENABLED: False},
+    ]
+    await _setup_integration(
+        hass,
+        zones,
+        dry_run=False,
+        boiler_on=False,
+        mode=MODE_ECO,
+        initial_temp=20.9,
+        outdoor_temp=3.0,
+        global_extra={
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_MIN_TOTAL_VALVE_OPEN: 130,
+            CONF_MAINTENANCE_VALVE_POSITION: 15,
+        },
+    )
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    coord = entry.runtime_data
+
+    # 1. Enter night lock at 21:00 -> locked_a + locked_b pre-position to >= 130% (accounting for min_total_valve_open)
+    freezer.move_to(datetime(2026, 11, 28, 21, 0, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    locked_sum = int(hass.states.get("number.locked_a_valve_position").state) + int(
+        hass.states.get("number.locked_b_valve_position").state
+    )
+    assert locked_sum >= 130
+
+    # 2. Daytime with min_total_valve_open=130: locked_a heats (95%), locked_b=15%, day_room=15% -> total 125 < 130
+    # Flow safeguard boosts one maintenance zone to 20%, WITHOUT overwriting _desired_zone_valves (still 15)
+    freezer.move_to(datetime(2026, 11, 29, 12, 0, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    hass.states.async_set(TEST_MODE_ENTITY, MODE_COMFORT)
+    hass.states.async_set("sensor.locked_a_temp", "19.0")
+    hass.states.async_set("sensor.locked_b_temp", "21.0")
+    hass.states.async_set("sensor.day_room_temp", "21.0")
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
+    assert len(coord._flow_boosted_zones) == 1
+    boosted_zid = next(iter(coord._flow_boosted_zones))
+    assert coord._desired_zone_valves[boosted_zid] == 15
+
+    # 3. Night lock priority: at 21:00 (locked_a/b locked around 40% each = 80%, day_room unlocked at 15%)
+    # Make day_room warmer (19.0 Eco -> day_room 20.5) while locked_a is colder (19.5) and day_room triggers boost/heat
+    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
+    hass.states.async_set("sensor.locked_a_temp", "20.9")
+    hass.states.async_set("sensor.locked_b_temp", "20.9")
+    hass.states.async_set("sensor.day_room_temp", "17.5")
+    freezer.move_to(datetime(2026, 11, 29, 21, 0, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    # Even if we lower locked_a/locked_b valves manually in night target to 25% each (sum=50%)
+    # and day_room is unlocked at 25% (sum=75% < 130%), flow safeguard must boost unlocked day_room up to 95% first!
+    coord._night_target_valves["locked_a"] = 25
+    coord._night_target_valves["locked_b"] = 25
+    coord._desired_zone_valves["day_room"] = 25
+    hass.states.async_set("number.locked_a_valve_position", "25")
+    hass.states.async_set("number.locked_b_valve_position", "25")
+    hass.states.async_set("number.day_room_valve_position", "25")
+    hass.states.async_set("sensor.day_room_temp", "18.5")  # no longer hungry; boiler still running on locked_a/b? Make boiler ON via Eco
+    hass.states.async_set("sensor.locked_a_temp", "17.5")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    # day_room (unlocked) must be raised before locked_a/locked_b are touched
+    assert int(hass.states.get("number.day_room_valve_position").state) == 80
+    assert hass.states.get("number.locked_a_valve_position").state == "25"
+    assert hass.states.get("number.locked_b_valve_position").state == "25"
+
+
+
 
 
 

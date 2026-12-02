@@ -397,6 +397,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         self._night_overheat_closed_zones: set[str] = set()
         self._day_overheat_closed_zones: set[str] = set()
         self._desired_zone_valves: dict[str, int] = {}
+        self._last_sent_zone_valves: dict[str, int] = {}
         self._last_valve_command_at: dict[str, datetime] = {}
         self._last_trv_command_monotonic: float | None = None
         self._night_avg_outdoor_temp: float | None = None
@@ -2133,28 +2134,33 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         planned_valves: dict[str, int] | None = None,
         *,
         now_utc: datetime | None = None,
+        record_desired: bool = True,
     ) -> None:
         """Set zone TRV(s) to target_pos, keeping per-cycle retry cooldown for failed sends."""
         zid = zone[CONF_ZONE_ID]
         if planned_valves is not None:
             planned_valves[zid] = target_pos
         if self._zone_valves_at_target(zone, target_pos):
-            self._desired_zone_valves[zid] = target_pos
+            if record_desired:
+                self._desired_zone_valves[zid] = target_pos
+            self._last_sent_zone_valves[zid] = target_pos
             self._last_valve_command_at.pop(zid, None)
             return
 
-        prev_desired = self._desired_zone_valves.get(zid)
+        prev_sent = self._last_sent_zone_valves.get(zid)
         last_sent = self._last_valve_command_at.get(zid)
         now = now_utc or dt_util.utcnow()
         retry_cooldown = max(1.0, self.update_interval_minutes * 60 - 5.0)
         if (
-            prev_desired == target_pos
+            prev_sent == target_pos
             and last_sent is not None
             and (now - last_sent).total_seconds() < retry_cooldown
         ):
             return
 
-        self._desired_zone_valves[zid] = target_pos
+        if record_desired:
+            self._desired_zone_valves[zid] = target_pos
+        self._last_sent_zone_valves[zid] = target_pos
         sent = await self._async_set_zone_valves(zone, target_pos)
         if sent and not self.dry_run:
             self._last_valve_command_at[zid] = now
@@ -2523,6 +2529,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         zone_ids_present = {z[CONF_ZONE_ID] for z in zones}
         for stale_zid in set(self._desired_zone_valves) - zone_ids_present:
             self._desired_zone_valves.pop(stale_zid, None)
+            self._last_sent_zone_valves.pop(stale_zid, None)
             self._last_valve_command_at.pop(stale_zid, None)
             self._clear_zone_night_tracking(stale_zid)
         self._day_overheat_closed_zones.intersection_update(zone_ids_present)
@@ -3040,6 +3047,13 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             circulation_active = (
                 desired_boiler_on or boiler_running_now or cooldown_active
             )
+            locked_zone_ids = {
+                z[CONF_ZONE_ID]
+                for z in zones
+                if group_ids[z[CONF_ZONE_ID]] in self._night_locked_groups
+                and z.get(CONF_NIGHT_LOCK_ENABLED, DEFAULT_NIGHT_LOCK_ENABLED)
+                and not night_unlock_map.get(z[CONF_ZONE_ID])
+            }
             flow_active, total_open = await self._async_apply_flow_safeguard(
                 zones=zones,
                 planned_valves=planned_valves,
@@ -3049,6 +3063,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 temp_failed_map=temp_failed_map,
                 desired_boiler_on=circulation_active,
                 now_utc=now_utc,
+                locked_zone_ids=locked_zone_ids,
             )
             self._flow_protection_active = flow_active
             self._total_valve_open_percent = total_open
@@ -3483,7 +3498,49 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             morning_demands[zid] = (
                 (morning_diff * coeff) if morning_diff > 0.0 else 0.0
             )
-        return calculate_proportional_valves(morning_demands, self.full_open_demand)
+        morning_valves = calculate_proportional_valves(
+            morning_demands, self.full_open_demand
+        )
+        min_total = self.min_total_valve_open
+        if min_total > 0 and any(v > 0 for v in morning_valves.values()):
+            trv_counts = {
+                z[CONF_ZONE_ID]: (2 if z.get(CONF_SECONDARY_VALVE) else 1)
+                for z in locked_zones
+            }
+            total_open = sum(
+                morning_valves.get(zid, 0) * cnt for zid, cnt in trv_counts.items()
+            )
+            if total_open < min_total:
+                candidates: list[tuple[int, float, str]] = []
+                for zone in locked_zones:
+                    zid = zone[CONF_ZONE_ID]
+                    current_temp, comfort_temp, _, _, _, _ = zone_metrics[zid]
+                    if current_temp is None:
+                        continue
+                    cur_pos = morning_valves.get(zid, 0)
+                    if cur_pos >= MAX_VALVE_POSITION:
+                        continue
+                    has_demand = 0 if cur_pos > 0 else 1
+                    overshoot = current_temp - comfort_temp
+                    candidates.append((has_demand, overshoot, zid))
+                candidates.sort(key=lambda item: (item[0], round(item[1], 4), item[2]))
+                while total_open < min_total:
+                    progressed = False
+                    for _, _, zid in candidates:
+                        cur = morning_valves.get(zid, 0)
+                        if cur >= MAX_VALVE_POSITION:
+                            continue
+                        nxt = min(MAX_VALVE_POSITION, cur + VALVE_STEP)
+                        delta = (nxt - cur) * trv_counts[zid]
+                        if delta > 0:
+                            morning_valves[zid] = nxt
+                            total_open += delta
+                            progressed = True
+                            if total_open >= min_total:
+                                break
+                    if not progressed:
+                        break
+        return morning_valves
 
     async def _async_apply_flow_safeguard(
         self,
@@ -3495,6 +3552,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         temp_failed_map: dict[str, bool],
         desired_boiler_on: bool,
         now_utc: datetime | None = None,
+        locked_zone_ids: set[str] | None = None,
     ) -> tuple[bool, int]:
         """Ensure total radiator valve opening >= min_total_valve_open when heating."""
         trv_counts = {
@@ -3510,7 +3568,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             self._flow_boosted_zones.clear()
             return False, total_open
 
-        eligible: list[tuple[float, int, str, dict[str, Any]]] = []
+        locked_ids = locked_zone_ids or set()
+        eligible: list[tuple[int, float, int, str, dict[str, Any]]] = []
         for zone in zones:
             zid = zone[CONF_ZONE_ID]
             if (
@@ -3524,14 +3583,15 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 continue
             if planned_valves.get(zid, 0) >= MAX_VALVE_POSITION:
                 continue
+            is_locked = 1 if zid in locked_ids else 0
             overshoot = current_temp - target_temp
             was_active = 0 if zid in self._active_cycle_zones else 1
-            eligible.append((overshoot, was_active, zid, zone))
+            eligible.append((is_locked, overshoot, was_active, zid, zone))
 
-        eligible.sort(key=lambda item: (round(item[0], 4), item[1], item[2]))
+        eligible.sort(key=lambda item: (item[0], round(item[1], 4), item[2], item[3]))
         boosted = False
         boosted_zones: set[str] = set()
-        for _, _, zid, zone in eligible:
+        for _, _, _, zid, zone in eligible:
             cnt = trv_counts[zid]
             cur = planned_valves.get(zid, 0)
             while cur < MAX_VALVE_POSITION and total_open < min_total:
@@ -3545,7 +3605,11 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             if cur != planned_valves.get(zid, 0):
                 boosted_zones.add(zid)
                 await self._async_write_zone_valve(
-                    zone, cur, planned_valves, now_utc=now_utc
+                    zone,
+                    cur,
+                    planned_valves,
+                    now_utc=now_utc,
+                    record_desired=False,
                 )
             if total_open >= min_total:
                 break
