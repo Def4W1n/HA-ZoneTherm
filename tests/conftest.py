@@ -12,33 +12,38 @@ from homeassistant.core import Context, HomeAssistant, ServiceCall, ServiceRegis
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.zonetherm.const import (
+    CONF_APARTMENTS,
     CONF_BOILER_ENTITY,
     CONF_COMFORT_TARGET,
-    CONF_COMFORT_TEMP_ENTITY,
     CONF_ECO_TARGET,
-    CONF_ECO_TEMP_ENTITY,
     CONF_HEATING_COEFFICIENT,
     CONF_HOLIDAY_ENTITY,
-    CONF_MODE_ENTITY,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_LOSS_RATE,
     CONF_OUTDOOR_TEMP_ENTITY,
     CONF_PRIMARY_VALVE,
+    CONF_ROOM_SCHEDULE_MODE,
     CONF_SEASON_ENTITY,
     CONF_SECONDARY_VALVE,
     CONF_TEMP_ENTITY,
     CONF_WEATHER_ENTITY,
+    CONF_WEEKLY_SCHEDULE,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
     CONF_ZONES,
     DOMAIN,
     MODE_COMFORT,
+    MODE_ECO,
 )
+from custom_components.zonetherm.schedule import WEEKDAY_KEYS
 
 TEST_BOILER_ENTITY = "switch.boiler_relay"
-TEST_MODE_ENTITY = "input_select.heating_mode"
 TEST_SEASON_ENTITY = "input_boolean.heating_season"
 TEST_OUTDOOR_TEMP_ENTITY = "sensor.outdoor_temperature"
+ALL_COMFORT_SCHEDULE: dict[str, list[str]] = {
+    day: ["00:00-24:00"] for day in WEEKDAY_KEYS
+}
+ALL_ECO_SCHEDULE: dict[str, list[str]] = {day: [] for day in WEEKDAY_KEYS}
 
 
 @pytest.fixture(autouse=True)
@@ -139,11 +144,11 @@ def make_zone(
     night_loss_rate: float = 0.15,
     comfort_target: float = 21.0,
     eco_target: float = 18.0,
-    comfort_temp_entity: str | None = None,
-    eco_temp_entity: str | None = None,
     secondary_valve: str | None = None,
     holiday_entity: str | None = None,
     night_lock_enabled: bool = True,
+    weekly_schedule: dict[str, list[str]] | None = None,
+    room_schedule_mode: str | None = None,
 ) -> dict[str, Any]:
     """Create a zone configuration dictionary."""
     zone: dict[str, Any] = {
@@ -157,14 +162,14 @@ def make_zone(
         CONF_NIGHT_LOSS_RATE: night_loss_rate,
         CONF_NIGHT_LOCK_ENABLED: night_lock_enabled,
     }
-    if comfort_temp_entity:
-        zone[CONF_COMFORT_TEMP_ENTITY] = comfort_temp_entity
-    if eco_temp_entity:
-        zone[CONF_ECO_TEMP_ENTITY] = eco_temp_entity
     if secondary_valve:
         zone[CONF_SECONDARY_VALVE] = secondary_valve
     if holiday_entity:
         zone[CONF_HOLIDAY_ENTITY] = holiday_entity
+    if weekly_schedule is not None:
+        zone[CONF_WEEKLY_SCHEDULE] = weekly_schedule
+    if room_schedule_mode is not None:
+        zone[CONF_ROOM_SCHEDULE_MODE] = room_schedule_mode
     return zone
 
 
@@ -206,7 +211,6 @@ def setup_initial_states(
 ) -> None:
     """Populate initial HA states for global and zone entities."""
     hass.states.async_set(TEST_BOILER_ENTITY, "on" if boiler_on else "off")
-    hass.states.async_set(TEST_MODE_ENTITY, mode)
     hass.states.async_set(TEST_SEASON_ENTITY, "on" if season_on else "off")
     hass.states.async_set(TEST_OUTDOOR_TEMP_ENTITY, str(outdoor_temp))
 
@@ -220,12 +224,23 @@ def setup_initial_states(
 
 
 def create_mock_entry(
-    zones: list[dict[str, Any]], *, weather_entity: str | None = None
+    zones: list[dict[str, Any]],
+    *,
+    weather_entity: str | None = None,
+    mode: str = MODE_COMFORT,
 ) -> MockConfigEntry:
     """Create a MockConfigEntry for ZoneTherm."""
+    default_sched = (
+        ALL_COMFORT_SCHEDULE if mode == MODE_COMFORT else ALL_ECO_SCHEDULE
+    )
+    prepared_zones: list[dict[str, Any]] = []
+    for zone in zones:
+        z = dict(zone)
+        if CONF_WEEKLY_SCHEDULE not in z:
+            z[CONF_WEEKLY_SCHEDULE] = dict(default_sched)
+        prepared_zones.append(z)
     data: dict[str, Any] = {
         CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-        CONF_MODE_ENTITY: TEST_MODE_ENTITY,
         CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
         CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
     }
@@ -236,5 +251,35 @@ def create_mock_entry(
         title="ZoneTherm",
         unique_id=DOMAIN,
         data=data,
-        options={CONF_ZONES: zones},
+        options={CONF_ZONES: prepared_zones},
     )
+
+
+async def async_set_zone_mode(
+    hass: HomeAssistant, entry_or_coord: Any, mode: str
+) -> None:
+    """Switch all apartments and zones in a test setup to 24/7 Comfort or Eco."""
+    from custom_components.zonetherm.const import (
+        CONF_APARTMENT_ID,
+        CONF_ENTRY_TYPE,
+        ENTRY_TYPE_APARTMENT,
+    )
+    from custom_components.zonetherm.coordinator import get_entry_zones
+
+    coord = (
+        entry_or_coord.runtime_data
+        if hasattr(entry_or_coord, "runtime_data")
+        else entry_or_coord
+    )
+    sched = ALL_COMFORT_SCHEDULE if mode == MODE_COMFORT else ALL_ECO_SCHEDULE
+    for e in hass.config_entries.async_entries(DOMAIN):
+        if e.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_APARTMENT:
+            if aid := e.data.get(CONF_APARTMENT_ID):
+                await coord.async_set_weekly_schedule("apartment", aid, sched)
+        for apt in e.options.get(CONF_APARTMENTS, []):
+            if aid := apt.get(CONF_APARTMENT_ID):
+                await coord.async_set_weekly_schedule("apartment", aid, sched)
+        for zone in get_entry_zones(e):
+            if zid := zone.get(CONF_ZONE_ID):
+                await coord.async_set_weekly_schedule("room", zid, sched)
+    await hass.async_block_till_done()

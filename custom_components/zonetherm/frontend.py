@@ -13,8 +13,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
-    APT_SCHEDULE_APARTMENT,
-    APT_SCHEDULE_ROOM,
     CONF_APARTMENT_ID,
     CONF_APARTMENT_NAME,
     CONF_APARTMENTS,
@@ -23,18 +21,15 @@ from .const import (
     CONF_BOILER_ENTITY,
     CONF_CHART_URL,
     CONF_COMFORT_TARGET,
-    CONF_COMFORT_TEMP_ENTITY,
     CONF_ECO_TARGET,
-    CONF_ECO_TEMP_ENTITY,
     CONF_ENTRY_TYPE,
-    CONF_EXTERNAL_SCHEDULE_ENTITY,
     CONF_HOLIDAY_ENTITY,
     CONF_ICON,
-    CONF_MODE_ENTITY,
     CONF_NIGHT_END,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_START,
     CONF_PRIMARY_VALVE,
+    CONF_ROOM_SCHEDULE_MODE,
     CONF_SEASON_ENTITY,
     CONF_SEASON_MODE,
     CONF_SECONDARY_VALVE,
@@ -57,12 +52,10 @@ from .const import (
     NOTIF_CAT_CRITICAL,
     NOTIF_CAT_LIVE_HEATING,
     NOTIF_CAT_WARNINGS,
-    SCHEDULE_MODE_APARTMENT,
-    SCHEDULE_MODE_EXTERNAL,
-    SCHEDULE_MODE_HOUSE,
+    ROOM_SCHEDULE_APARTMENT,
+    ROOM_SCHEDULE_ROOM,
     SEASON_MODE_BUILTIN,
     TEMP_CONTROL_APARTMENT,
-    TEMP_CONTROL_CUSTOM,
     TEMP_CONTROL_ROOM,
     find_device_battery_entity,
 )
@@ -90,7 +83,12 @@ def _build_room_card_config(
     """Build a pre-filled HeatingPillCard config dict for a configured room."""
     zone_id = zone[CONF_ZONE_ID]
     apt_id = zone.get(CONF_APARTMENT_ID)
-    mode = zone.get(CONF_TEMP_CONTROL_MODE) or TEMP_CONTROL_CUSTOM
+    raw_mode = zone.get(CONF_TEMP_CONTROL_MODE)
+    mode = (
+        raw_mode
+        if raw_mode in (TEMP_CONTROL_APARTMENT, TEMP_CONTROL_ROOM)
+        else (TEMP_CONTROL_APARTMENT if apt_id and apt_id in apt_names else TEMP_CONTROL_ROOM)
+    )
     sh, sm = parse_time_hhmm(DEFAULT_NIGHT_START, DEFAULT_NIGHT_START)
     eh, em = parse_time_hhmm(DEFAULT_NIGHT_END, DEFAULT_NIGHT_END)
     default_start, default_end = f"{sh:02d}:{sm:02d}", f"{eh:02d}:{em:02d}"
@@ -156,28 +154,19 @@ def _build_room_card_config(
 
     if boiler := global_data.get(CONF_BOILER_ENTITY):
         card["boiler_entity"] = boiler
-    if mode_entity := global_data.get(CONF_MODE_ENTITY):
-        card["mode_entity"] = mode_entity
 
     if mode == TEMP_CONTROL_APARTMENT and apt_id and apt_id in apt_names:
         card["comfort_entity"] = f"number.zonetherm_{apt_id}_comfort_temp"
         card["eco_entity"] = f"number.zonetherm_{apt_id}_eco_temp"
-    elif mode == TEMP_CONTROL_ROOM:
+    else:
         card["comfort_entity"] = f"number.zonetherm_{zone_id}_comfort_temp"
         card["eco_entity"] = f"number.zonetherm_{zone_id}_eco_temp"
-    else:
-        if comfort_ent := zone.get(CONF_COMFORT_TEMP_ENTITY):
-            card["comfort_entity"] = comfort_ent
-        else:
-            card["comfort_target"] = float(
-                zone.get(CONF_COMFORT_TARGET, DEFAULT_COMFORT_TARGET)
-            )
-        if eco_ent := zone.get(CONF_ECO_TEMP_ENTITY):
-            card["eco_entity"] = eco_ent
-        else:
-            card["eco_target"] = float(
-                zone.get(CONF_ECO_TARGET, DEFAULT_ECO_TARGET)
-            )
+        card["comfort_target"] = float(
+            zone.get(CONF_COMFORT_TARGET, DEFAULT_COMFORT_TARGET)
+        )
+        card["eco_target"] = float(
+            zone.get(CONF_ECO_TARGET, DEFAULT_ECO_TARGET)
+        )
 
     card["holiday_entity"] = f"switch.zonetherm_{zone_id}_holiday_mode"
     if holiday_ent := zone.get(CONF_HOLIDAY_ENTITY):
@@ -224,8 +213,6 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     }
     if boiler := global_data.get(CONF_BOILER_ENTITY):
         header_config["boiler_entity"] = boiler
-    if mode_entity := global_data.get(CONF_MODE_ENTITY):
-        header_config["mode_entity"] = mode_entity
     coordinator = hass.data.get(DOMAIN, {}).get("coordinator")
     if coordinator is not None:
         if season_entity := coordinator.effective_season_entity:
@@ -272,14 +259,6 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     total_valve_open_percent = (
         coordinator.total_valve_open_percent if coordinator else 0
     )
-    schedule_mode = (
-        coordinator.schedule_mode if coordinator else SCHEDULE_MODE_EXTERNAL
-    )
-    house_weekly_schedule = (
-        coordinator.get_weekly_schedule("house")
-        if (coordinator and schedule_mode == SCHEDULE_MODE_HOUSE)
-        else None
-    )
 
     apt_rooms: dict[str, list[dict[str, Any]]] = {aid: [] for aid in apt_names}
     unassigned_rooms: list[dict[str, Any]] = []
@@ -308,27 +287,18 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
         card_cfg["boost_active"] = boost_active
         card_cfg["boost_remaining_minutes"] = boost_remaining
         card_cfg["auto_learn_enabled"] = auto_learn_enabled
-        card_cfg["schedule_mode"] = schedule_mode
-        if ext_sched := zone.get(CONF_EXTERNAL_SCHEDULE_ENTITY):
-            card_cfg["external_schedule_entity"] = ext_sched
         aid = zone.get(CONF_APARTMENT_ID)
-        if schedule_mode == SCHEDULE_MODE_HOUSE:
-            room_sched_mode = SCHEDULE_MODE_HOUSE
-        elif schedule_mode == SCHEDULE_MODE_APARTMENT:
-            apt_sched_mode = (
-                coordinator.get_apartment_schedule_mode(aid)
-                if (coordinator and aid)
-                else APT_SCHEDULE_ROOM
+        room_sched_mode = (
+            coordinator.get_room_schedule_mode(zone)
+            if coordinator
+            else (
+                ROOM_SCHEDULE_ROOM
+                if (not aid or zone.get(CONF_ROOM_SCHEDULE_MODE) == ROOM_SCHEDULE_ROOM)
+                else ROOM_SCHEDULE_APARTMENT
             )
-            room_sched_mode = (
-                APT_SCHEDULE_ROOM
-                if (not aid or apt_sched_mode == APT_SCHEDULE_ROOM)
-                else APT_SCHEDULE_APARTMENT
-            )
-        else:
-            room_sched_mode = SCHEDULE_MODE_EXTERNAL
+        )
         card_cfg["room_schedule_mode"] = room_sched_mode
-        if room_sched_mode == APT_SCHEDULE_ROOM and coordinator:
+        if room_sched_mode == ROOM_SCHEDULE_ROOM and coordinator:
             card_cfg["weekly_schedule"] = coordinator.get_weekly_schedule(
                 "room", zid
             )
@@ -354,11 +324,6 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     for apt in apartments_raw:
         aid = apt[CONF_APARTMENT_ID]
         ns, ne = apt_schedules.get(aid, (default_night_start, default_night_end))
-        apt_sched_mode = (
-            coordinator.get_apartment_schedule_mode(aid)
-            if coordinator
-            else APT_SCHEDULE_APARTMENT
-        )
         apt_entry_payload: dict[str, Any] = {
             "apartment_id": aid,
             "name": apt.get(CONF_APARTMENT_NAME, aid),
@@ -368,14 +333,9 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
             "eco_entity": f"number.zonetherm_{aid}_eco_temp",
             "night_start": ns,
             "night_end": ne,
-            "apartment_schedule_mode": apt_sched_mode,
             "rooms": apt_rooms.get(aid, []),
         }
-        if (
-            schedule_mode == SCHEDULE_MODE_APARTMENT
-            and apt_sched_mode == APT_SCHEDULE_APARTMENT
-            and coordinator
-        ):
+        if coordinator:
             apt_entry_payload["weekly_schedule"] = coordinator.get_weekly_schedule(
                 "apartment", aid
             )
@@ -387,7 +347,6 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
             "name": apt["name"],
             "icon": apt["icon"],
             "holiday_entity": apt["holiday_entity"],
-            "apartment_schedule_mode": apt["apartment_schedule_mode"],
             **(
                 {"weekly_schedule": apt["weekly_schedule"]}
                 if "weekly_schedule" in apt
@@ -404,9 +363,6 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     header_config["flow_protection_active"] = flow_protection_active
     header_config["total_valve_open_percent"] = total_valve_open_percent
     header_config["auto_learn_enabled"] = auto_learn_enabled
-    header_config["schedule_mode"] = schedule_mode
-    if house_weekly_schedule is not None:
-        header_config["weekly_schedule"] = house_weekly_schedule
 
     notif_settings = (
         coordinator.notification_settings
@@ -431,8 +387,6 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
         "flow_protection_active": flow_protection_active,
         "total_valve_open_percent": total_valve_open_percent,
         "auto_learn_enabled": auto_learn_enabled,
-        "schedule_mode": schedule_mode,
-        "weekly_schedule": house_weekly_schedule,
         "notifications": notif_payload,
     }
 
@@ -451,7 +405,7 @@ async def websocket_zonetherm_dashboard_config(
 @websocket_api.websocket_command(
     {
         "type": "zonetherm/set_weekly_schedule",
-        vol.Required("scope"): vol.In(["house", "apartment", "room", "zone"]),
+        vol.Required("scope"): vol.In(["apartment", "room", "zone"]),
         vol.Optional("target_id"): vol.Any(str, None),
         vol.Required("schedule"): dict,
     }

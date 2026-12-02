@@ -183,49 +183,36 @@ function slotMatrixToSchedule(matrix) {
 function collectEditableScheduleTargets(layout, cs) {
   const targets = [];
   if (!layout) return targets;
-  const schedMode = layout.schedule_mode || "external";
-  if (schedMode === "house") {
+  for (const apt of layout.apartments || []) {
     targets.push({
-      scope: "house",
-      target_id: null,
-      label: cs ? "Celý dům" : "Whole House",
-      schedule: layout.weekly_schedule || DEFAULT_WEEKLY_SCHEDULE,
+      scope: "apartment",
+      target_id: apt.apartment_id,
+      label: `${cs ? "Byt" : "Apt"}: ${apt.name}`,
+      schedule: apt.weekly_schedule || DEFAULT_WEEKLY_SCHEDULE,
     });
-    return targets;
-  }
-  if (schedMode === "apartment") {
-    for (const apt of layout.apartments || []) {
-      const aptMode = apt.apartment_schedule_mode || "apartment";
-      if (aptMode === "room") {
-        for (const rm of apt.rooms || []) {
-          targets.push({
-            scope: "room",
-            target_id: rm.zone_id,
-            label: `${apt.name} • ${rm.zone_name}`,
-            schedule:
-              rm.card?.weekly_schedule ||
-              rm.weekly_schedule ||
-              DEFAULT_WEEKLY_SCHEDULE,
-          });
-        }
-      } else {
+    for (const rm of apt.rooms || []) {
+      const rmMode = rm.room_schedule_mode || rm.card?.room_schedule_mode;
+      if (rmMode === "room") {
         targets.push({
-          scope: "apartment",
-          target_id: apt.apartment_id,
-          label: `${cs ? "Byt" : "Apt"}: ${apt.name}`,
-          schedule: apt.weekly_schedule || DEFAULT_WEEKLY_SCHEDULE,
+          scope: "room",
+          target_id: rm.zone_id,
+          label: `${apt.name} • ${rm.zone_name}`,
+          schedule:
+            rm.card?.weekly_schedule ||
+            rm.weekly_schedule ||
+            DEFAULT_WEEKLY_SCHEDULE,
         });
       }
     }
-    for (const rm of layout.unassigned_rooms || []) {
-      targets.push({
-        scope: "room",
-        target_id: rm.zone_id,
-        label: rm.zone_name,
-        schedule:
-          rm.card?.weekly_schedule || rm.weekly_schedule || DEFAULT_WEEKLY_SCHEDULE,
-      });
-    }
+  }
+  for (const rm of layout.unassigned_rooms || []) {
+    targets.push({
+      scope: "room",
+      target_id: rm.zone_id,
+      label: rm.zone_name,
+      schedule:
+        rm.card?.weekly_schedule || rm.weekly_schedule || DEFAULT_WEEKLY_SCHEDULE,
+    });
   }
   return targets;
 }
@@ -331,14 +318,9 @@ function renderWeeklyScheduleEditor(hostEl, {
   if (targets.length === 0) {
     const empty = document.createElement("div");
     empty.className = "ws-summary";
-    empty.textContent =
-      layout?.schedule_mode === "external"
-        ? cs
-          ? "Režim rozvrhu je nastaven na „Řeším si sám“ – kalendáře nastavte přímo jako entity u jednotlivých místností v integraci."
-          : "Schedule mode is set to External – assign Home Assistant schedule/calendar entities in each room's settings."
-        : cs
-          ? "Pro toto nastavení není žádný interní týdenní rozvrh."
-          : "No editable weekly schedule is active for this setup.";
+    empty.textContent = cs
+      ? "Pro toto nastavení není žádný byt ani místnost s týdenním rozvrhem."
+      : "No apartment or room weekly schedule is configured yet.";
     if (onBack) {
       const top = document.createElement("div");
       top.className = "ws-top";
@@ -356,9 +338,7 @@ function renderWeeklyScheduleEditor(hostEl, {
   }
 
   let activeIdx = targets.findIndex(
-    (t) =>
-      t.scope === initialScope &&
-      (initialScope === "house" || t.target_id === initialTargetId)
+    (t) => t.scope === initialScope && t.target_id === initialTargetId
   );
   if (activeIdx < 0) activeIdx = 0;
 
@@ -660,7 +640,6 @@ function getZoneThermSig(hass) {
   return [
     keys.join(","),
     dryAttrs.boiler_entity || "",
-    dryAttrs.mode_entity || "",
     dryAttrs.season_entity || "",
     hass.language || "",
   ].join("|");
@@ -715,10 +694,6 @@ const PILL_CARD_SCHEMA = [
     selector: { entity: { domain: ["input_boolean", "switch"] } },
   },
   {
-    name: "mode_entity",
-    selector: { entity: { domain: "input_select" } },
-  },
-  {
     name: "boiler_entity",
     selector: { entity: { domain: "switch" } },
   },
@@ -757,7 +732,6 @@ const PILL_EDITOR_LABELS = {
   battery_entity_2: "Secondary TRV Battery (Optional)",
   holiday_entity: "Room Away / Holiday Toggle (Optional)",
   apt_holiday_entity: "Apartment Away / Holiday Toggle (Optional)",
-  mode_entity: "Heating Mode Selector (Optional)",
   boiler_entity: "Boiler / Heating Switch",
   delta_on_entity: "Boiler Start Hysteresis (Delta On)",
   delta_off_entity: "Boiler Stop Hysteresis (Delta Off)",
@@ -961,7 +935,6 @@ class HeatingPillCard extends HTMLElement {
       delta_off_entity: DEFAULT_DELTA_OFF_ENTITY,
     };
     if (dryAttrs.boiler_entity) stub.boiler_entity = dryAttrs.boiler_entity;
-    if (dryAttrs.mode_entity) stub.mode_entity = dryAttrs.mode_entity;
     return stub;
   }
 
@@ -1925,9 +1898,7 @@ class HeatingPillCard extends HTMLElement {
     }
 
     // Target & current temperatures
-    const modeState =
-      virtualAttrs.active_mode ||
-      (cfg.mode_entity ? hass.states[cfg.mode_entity]?.state || "Comfort" : "Comfort");
+    const modeState = virtualAttrs.active_mode || "Comfort";
     const isComfort = !isHoliday && modeState.toLowerCase() === "comfort";
     const comfortFallback = Number.isFinite(Number(cfg.comfort_target))
       ? Number(cfg.comfort_target)
@@ -2376,7 +2347,6 @@ class HeatingPillCard extends HTMLElement {
 const HEADER_CARD_SCHEMA = [
   { name: "title", selector: { text: {} } },
   { name: "boiler_entity", selector: { entity: { domain: "switch" } } },
-  { name: "mode_entity", selector: { entity: { domain: "input_select" } } },
   { name: "season_entity", selector: { entity: { domain: "input_boolean" } } },
   { name: "dry_run_entity", selector: { entity: { domain: "switch" } } },
   { name: "popup_hash", selector: { text: {} } },
@@ -2385,7 +2355,6 @@ const HEADER_CARD_SCHEMA = [
 const HEADER_EDITOR_LABELS = {
   title: "Header Title",
   boiler_entity: "Boiler / Heating Switch",
-  mode_entity: "Heating Mode Selector (Optional)",
   season_entity: "Heating Season Toggle (Optional)",
   dry_run_entity: "Simulation Mode Switch (Dry Run)",
   popup_hash: "Tap Navigation Hash (e.g., #heating-settings)",
@@ -2453,7 +2422,6 @@ class HeatingHeaderCard extends HTMLElement {
       boiler_entity: dryAttrs.boiler_entity || "",
       dry_run_entity: DEFAULT_DRY_RUN_ENTITY,
     };
-    if (dryAttrs.mode_entity) stub.mode_entity = dryAttrs.mode_entity;
     if (dryAttrs.season_entity) stub.season_entity = dryAttrs.season_entity;
     return stub;
   }
@@ -2717,7 +2685,6 @@ class HeatingHeaderCard extends HTMLElement {
     const dryAttrs = hass.states[dryRunEntity]?.attributes || {};
 
     const boilerEntity = cfg.boiler_entity || dryAttrs.boiler_entity;
-    const modeEntity = cfg.mode_entity || dryAttrs.mode_entity;
     const seasonEntity = cfg.season_entity || dryAttrs.season_entity;
 
     const dryRunStateObj = hass.states[dryRunEntity];
@@ -2849,14 +2816,8 @@ class HeatingHeaderCard extends HTMLElement {
     badgeEl.textContent = cs ? "SIMULACE" : "SIMULATION";
     badgeEl.classList.toggle("visible", dryRunOn);
 
-    // Mode pill (driven by built-in weekly schedule or external mode entity)
-    const schedMode = dryAttrs.schedule_mode || cfg.schedule_mode || "external";
-    const rawModeState =
-      schedMode !== "external" && dryAttrs.house_mode
-        ? dryAttrs.house_mode
-        : modeEntity
-          ? hass.states[modeEntity]?.state || "Comfort"
-          : "Comfort";
+    // Mode pill (driven by built-in weekly schedule)
+    const rawModeState = dryAttrs.house_mode || "Comfort";
     const lowerMode = String(rawModeState).toLowerCase();
     const isComfort = lowerMode === "comfort";
     const isMixed = lowerMode === "mixed";
@@ -3337,7 +3298,7 @@ function inferRoomControlScope(cfg) {
   if (/^number\.zonetherm_.+_comfort_temp$/.test(cEnt)) {
     return "apartment";
   }
-  return "custom";
+  return "room";
 }
 
 function callNumberStep(hass, entityId, direction, fallbackStep = 0.5) {
@@ -3438,7 +3399,6 @@ class ZoneThermPopupDialog extends HTMLElement {
         name: a.name,
         icon: a.icon,
         holiday_entity: a.holiday_entity,
-        apartment_schedule_mode: a.apartment_schedule_mode,
         weekly_schedule: a.weekly_schedule,
       }));
       if (this._schedulePicker) {
@@ -4761,7 +4721,7 @@ class ZoneThermPopupDialog extends HTMLElement {
   async _openWeeklySchedule(scope, targetId, title) {
     const cs = isCzech(this._hass);
     this._schedulePicker = {
-      scope: scope || "house",
+      scope: scope || "apartment",
       targetId: targetId || null,
       title: title || (cs ? "Týdenní rozvrh" : "Weekly Schedule"),
       loading: !this._layout,
@@ -4773,7 +4733,7 @@ class ZoneThermPopupDialog extends HTMLElement {
           type: "zonetherm/dashboard_config",
         });
       } catch (_err) {
-        this._layout = { schedule_mode: "external", apartments: [] };
+        this._layout = { apartments: [], unassigned_rooms: [] };
       }
       if (this._schedulePicker) {
         this._schedulePicker.loading = false;
@@ -5596,14 +5556,11 @@ class ZoneThermPopupDialog extends HTMLElement {
       this._hass?.states?.[cfg.dry_run_entity || DEFAULT_DRY_RUN_ENTITY]
         ?.attributes || {};
     const seasonEnt = cfg.season_entity || dryAttrs.season_entity;
-    const modeEnt = cfg.mode_entity || dryAttrs.mode_entity;
     const boilerEnt = cfg.boiler_entity || dryAttrs.boiler_entity;
     const dryRunEnt = cfg.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
     const thresholdEnt = cfg.rooms_threshold_entity || DEFAULT_THRESHOLD_ENTITY;
     const deltaOnEnt = cfg.delta_on_entity || DEFAULT_DELTA_ON_ENTITY;
     const deltaOffEnt = cfg.delta_off_entity || DEFAULT_DELTA_OFF_ENTITY;
-    const schedMode =
-      this._layout?.schedule_mode || dryAttrs.schedule_mode || "external";
 
     // Live boiler unavailable banner (shown whenever boiler entity is offline/unavailable)
     const buTile = document.createElement("div");
@@ -5635,8 +5592,8 @@ class ZoneThermPopupDialog extends HTMLElement {
     buTile.appendChild(buHead);
     body.appendChild(buTile);
 
-    // Row 1: Season + Mode / Weekly Schedule
-    if (seasonEnt || modeEnt || schedMode !== "external") {
+    // Row 1: Season + Weekly Schedule
+    {
       const topGrid = document.createElement("div");
       topGrid.className = "grid-2";
 
@@ -5671,80 +5628,38 @@ class ZoneThermPopupDialog extends HTMLElement {
         topGrid.appendChild(sTile);
       }
 
-      if (schedMode !== "external") {
-        const wsTile = document.createElement("div");
-        wsTile.className = "tile clickable";
-        const head = document.createElement("div");
-        head.className = "tile-head";
-        const badge = document.createElement("div");
-        badge.className = "badge-circle amber";
-        const ic = document.createElement("ha-icon");
-        ic.setAttribute("icon", "mdi:calendar-clock");
-        badge.appendChild(ic);
-        const meta = document.createElement("div");
-        meta.className = "tile-meta";
-        const t = document.createElement("div");
-        t.className = "tile-title";
-        t.textContent = cs ? "Týdenní kalendář" : "Weekly Calendar";
-        const sub = document.createElement("div");
-        sub.className = "tile-sub";
-        sub.textContent =
-          schedMode === "house"
-            ? cs
-              ? "Celý dům • upravit Comfort / Eco"
-              : "Whole house • edit Comfort / Eco"
-            : cs
-              ? "Byty / místnosti • upravit Comfort / Eco"
-              : "Apartments / rooms • edit Comfort / Eco";
-        meta.appendChild(t);
-        meta.appendChild(sub);
-        head.appendChild(badge);
-        head.appendChild(meta);
-        wsTile.appendChild(head);
-        wsTile.addEventListener("click", () =>
-          this._openWeeklySchedule(
-            schedMode === "house" ? "house" : "apartment",
-            null,
-            cs ? "Týdenní rozvrh topení" : "Weekly Heating Schedule"
-          )
-        );
-        topGrid.appendChild(wsTile);
-      } else if (modeEnt) {
-        const mTile = document.createElement("div");
-        mTile.className = "tile";
-        const head = document.createElement("div");
-        head.className = "tile-head";
-        const badge = document.createElement("div");
-        badge.className = "badge-circle blue";
-        const ic = document.createElement("ha-icon");
-        ic.setAttribute("icon", "mdi:gauge");
-        badge.appendChild(ic);
-        const meta = document.createElement("div");
-        meta.className = "tile-meta";
-        const t = document.createElement("div");
-        t.className = "tile-title";
-        t.textContent = cs ? "Režim" : "Mode";
-        const sub = document.createElement("div");
-        sub.className = "tile-sub";
-        sub.dataset.stateLabel = modeEnt;
-        meta.appendChild(t);
-        meta.appendChild(sub);
-        head.appendChild(badge);
-        head.appendChild(meta);
-
-        const sel = document.createElement("select");
-        sel.className = "select-box";
-        sel.dataset.modeSelect = modeEnt;
-        sel.addEventListener("change", (ev) => {
-          this._hass?.callService("input_select", "select_option", {
-            entity_id: modeEnt,
-            option: ev.target.value,
-          });
-        });
-        mTile.appendChild(head);
-        mTile.appendChild(sel);
-        topGrid.appendChild(mTile);
-      }
+      const wsTile = document.createElement("div");
+      wsTile.className = "tile clickable";
+      const head = document.createElement("div");
+      head.className = "tile-head";
+      const badge = document.createElement("div");
+      badge.className = "badge-circle amber";
+      const ic = document.createElement("ha-icon");
+      ic.setAttribute("icon", "mdi:calendar-clock");
+      badge.appendChild(ic);
+      const meta = document.createElement("div");
+      meta.className = "tile-meta";
+      const t = document.createElement("div");
+      t.className = "tile-title";
+      t.textContent = cs ? "Týdenní kalendář" : "Weekly Calendar";
+      const sub = document.createElement("div");
+      sub.className = "tile-sub";
+      sub.textContent = cs
+        ? "Byty / místnosti • upravit Comfort / Eco"
+        : "Apartments / rooms • edit Comfort / Eco";
+      meta.appendChild(t);
+      meta.appendChild(sub);
+      head.appendChild(badge);
+      head.appendChild(meta);
+      wsTile.appendChild(head);
+      wsTile.addEventListener("click", () =>
+        this._openWeeklySchedule(
+          "apartment",
+          null,
+          cs ? "Týdenní rozvrh topení" : "Weekly Heating Schedule"
+        )
+      );
+      topGrid.appendChild(wsTile);
       body.appendChild(topGrid);
     }
 
@@ -6068,20 +5983,10 @@ class ZoneThermPopupDialog extends HTMLElement {
   _buildRoomPopupBody(body, cs) {
     const cfg = this._config;
     const scope = inferRoomControlScope(cfg);
-    const dryRunEnt = cfg.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
-    const dryAttrs = this._hass?.states?.[dryRunEnt]?.attributes || {};
-    const schedMode =
-      this._layout?.schedule_mode || dryAttrs.schedule_mode || "external";
     const roomSchedMode =
-      cfg.room_schedule_mode ||
-      (schedMode === "house"
-        ? "house"
-        : schedMode === "external"
-          ? "external"
-          : "apartment");
+      cfg.room_schedule_mode || (cfg.apartment_id ? "apartment" : "room");
 
     const buildWeeklyScheduleTile = () => {
-      if (schedMode === "external") return null;
       const wsTile = document.createElement("div");
       wsTile.className = "tile tile-row clickable";
       const head = document.createElement("div");
@@ -6100,17 +6005,10 @@ class ZoneThermPopupDialog extends HTMLElement {
         : "Weekly Schedule (Comfort / Eco)";
       const sub = document.createElement("div");
       sub.className = "tile-sub";
-      let targetScope = "house";
-      let targetId = null;
-      let targetTitle = cs ? "Rozvrh: Celý dům" : "Schedule: Whole House";
-      if (roomSchedMode === "room" && cfg.zone_id) {
-        targetScope = "room";
-        targetId = cfg.zone_id;
-        targetTitle = `${cs ? "Rozvrh" : "Schedule"}: ${cfg.room_name || cfg.name || cfg.zone_id}`;
-        sub.textContent = cs
-          ? "Individuální kalendář místnosti • klepnutím upravíte"
-          : "Individual room schedule • tap to edit";
-      } else if (roomSchedMode === "apartment" && cfg.apartment_id) {
+      let targetScope = "room";
+      let targetId = cfg.zone_id || null;
+      let targetTitle = `${cs ? "Rozvrh" : "Schedule"}: ${cfg.room_name || cfg.name || cfg.zone_id || ""}`;
+      if (roomSchedMode === "apartment" && cfg.apartment_id) {
         targetScope = "apartment";
         targetId = cfg.apartment_id;
         targetTitle = `${cs ? "Rozvrh bytu" : "Apartment Schedule"}: ${cfg.apartment_name || cfg.apartment_id}`;
@@ -6119,8 +6017,8 @@ class ZoneThermPopupDialog extends HTMLElement {
           : "Shared apartment schedule • tap to edit";
       } else {
         sub.textContent = cs
-          ? "Sdílený kalendář celého domu • klepnutím upravíte"
-          : "Shared house schedule • tap to edit";
+          ? "Individuální kalendář místnosti • klepnutím upravíte"
+          : "Individual room schedule • tap to edit";
       }
       meta.appendChild(t);
       meta.appendChild(sub);
@@ -6144,32 +6042,16 @@ class ZoneThermPopupDialog extends HTMLElement {
         bText.textContent = cs
           ? `Měníte sdílenou teplotu celého bytu${aptLabel} — úprava ovlivní všechny místnosti nastavené na Byt.`
           : `Editing shared apartment targets${aptLabel} — applies to all rooms set to Apartment mode.`;
-      } else if (scope === "room") {
+      } else {
         bIcon.setAttribute("icon", "mdi:door");
         bText.textContent = cs
           ? "Měníte individuální teplotu místnosti — úprava ovlivní pouze tuto místnost."
           : "Editing individual room targets — applies to this room only.";
-      } else {
-        bIcon.setAttribute("icon", "mdi:tune");
-        bText.textContent = cs
-          ? "Teplota je řízena vlastní entitou nebo pevnou hodnotou."
-          : "Controlled by custom helper entities or fixed target values.";
       }
       banner.appendChild(bIcon);
       banner.appendChild(bText);
       return banner;
     };
-
-    // 0. Whole-house section when global weekly calendar runs at house level
-    if (schedMode !== "external" && roomSchedMode === "house") {
-      const houseSec = this._makePopupSection(
-        "mdi:home",
-        cs ? "Dům (společný rozvrh)" : "Whole House Schedule"
-      );
-      const wsTile = buildWeeklyScheduleTile();
-      if (wsTile) houseSec.appendChild(wsTile);
-      body.appendChild(houseSec);
-    }
 
     // 1. Apartment section (always shown when room belongs to an apartment)
     const hasApartmentSection = Boolean(
@@ -6201,7 +6083,7 @@ class ZoneThermPopupDialog extends HTMLElement {
         );
       }
 
-      if (schedMode !== "external" && roomSchedMode === "apartment") {
+      if (roomSchedMode === "apartment" && cfg.apartment_id) {
         const wsTile = buildWeeklyScheduleTile();
         if (wsTile) {
           aptSec.appendChild(wsTile);
@@ -6329,40 +6211,10 @@ class ZoneThermPopupDialog extends HTMLElement {
       roomSec.appendChild(actionGrid);
     }
 
-    // Room-level Weekly Schedule (or External entity status); shared house/apartment schedules are placed in their own sections above
-    if (
-      schedMode !== "external" &&
-      (roomSchedMode === "room" ||
-        (roomSchedMode === "apartment" && !schedulePlacedInApt))
-    ) {
+    // Room-level Weekly Schedule; apartment schedule is placed in its own section above
+    if (roomSchedMode === "room" || !schedulePlacedInApt) {
       const wsTile = buildWeeklyScheduleTile();
       if (wsTile) roomSec.appendChild(wsTile);
-    } else if (schedMode === "external" && cfg.external_schedule_entity) {
-      const extEnt = cfg.external_schedule_entity;
-      const extState = this._hass?.states?.[extEnt]?.state || "unknown";
-      const extTile = document.createElement("div");
-      extTile.className = "tile tile-row";
-      const head = document.createElement("div");
-      head.className = "tile-head";
-      const badge = document.createElement("div");
-      badge.className = "badge-circle teal";
-      const ic = document.createElement("ha-icon");
-      ic.setAttribute("icon", "mdi:calendar-account");
-      badge.appendChild(ic);
-      const meta = document.createElement("div");
-      meta.className = "tile-meta";
-      const t = document.createElement("div");
-      t.className = "tile-title";
-      t.textContent = cs ? "Externí rozvrh místnosti" : "External Room Schedule";
-      const sub = document.createElement("div");
-      sub.className = "tile-sub";
-      sub.textContent = `${extEnt} (${extState})`;
-      meta.appendChild(t);
-      meta.appendChild(sub);
-      head.appendChild(badge);
-      head.appendChild(meta);
-      extTile.appendChild(head);
-      roomSec.appendChild(extTile);
     }
 
     // Bottom Chart / External Embed panel inside Room section
@@ -6986,25 +6838,6 @@ class ZoneThermPopupDialog extends HTMLElement {
       if (clr) {
         clr.classList.toggle("visible", active || scheduled);
         clr.textContent = cs ? "Vypnout" : "Off";
-      }
-    }
-
-    // Mode select options & value
-    for (const sel of this.shadowRoot.querySelectorAll("[data-mode-select]")) {
-      const eid = sel.dataset.modeSelect;
-      const st = hass.states[eid];
-      const opts = st?.attributes?.options || ["Comfort", "Eco"];
-      if (sel.options.length !== opts.length) {
-        sel.innerHTML = "";
-        for (const opt of opts) {
-          const o = document.createElement("option");
-          o.value = opt;
-          o.textContent = opt;
-          sel.appendChild(o);
-        }
-      }
-      if (st?.state && sel.value !== st.state) {
-        sel.value = st.state;
       }
     }
 

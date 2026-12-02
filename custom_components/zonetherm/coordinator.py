@@ -28,8 +28,6 @@ from .const import (
     ANTI_SEIZE_HOUR,
     ANTI_SEIZE_MINUTE,
     ANTI_SEIZE_WEEKDAY,
-    APT_SCHEDULE_APARTMENT,
-    APT_SCHEDULE_ROOM,
     BOILER_RELAY_FAILSAFE,
     BOILER_RELAY_STANDARD,
     BOILER_START_DELAY_SECONDS,
@@ -37,7 +35,6 @@ from .const import (
     CONF_ANTI_FREEZE_TEMP,
     CONF_ANTI_SEIZE_ENABLED,
     CONF_APARTMENT_ID,
-    CONF_APARTMENT_SCHEDULE_MODE,
     CONF_APARTMENTS,
     CONF_AUTO_LEARN_ENABLED,
     CONF_BATTERY_ENTITY,
@@ -47,15 +44,12 @@ from .const import (
     CONF_BOILER_HEARTBEAT_MINUTES,
     CONF_BOILER_RELAY_MODE,
     CONF_COMFORT_TARGET,
-    CONF_COMFORT_TEMP_ENTITY,
     CONF_DAY_OVERHEAT_OFFSET,
     CONF_DELTA_OFF,
     CONF_DELTA_ON,
     CONF_DRY_RUN,
     CONF_ECO_TARGET,
-    CONF_ECO_TEMP_ENTITY,
     CONF_ENTRY_TYPE,
-    CONF_EXTERNAL_SCHEDULE_ENTITY,
     CONF_FULL_OPEN_DEMAND,
     CONF_HEATING_COEFFICIENT,
     CONF_HOLIDAY_ENTITY,
@@ -63,7 +57,6 @@ from .const import (
     CONF_MIN_BOILER_OFF_MINUTES,
     CONF_MIN_BOILER_RUN_MINUTES,
     CONF_MIN_TOTAL_VALVE_OPEN,
-    CONF_MODE_ENTITY,
     CONF_NIGHT_END,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_LOSS_RATE,
@@ -73,8 +66,8 @@ from .const import (
     CONF_OUTDOOR_TEMP_ENTITY,
     CONF_POST_VENTILATION_DELAY,
     CONF_PRIMARY_VALVE,
+    CONF_ROOM_SCHEDULE_MODE,
     CONF_ROOMS_THRESHOLD,
-    CONF_SCHEDULE_MODE,
     CONF_SEASON_ENTITY,
     CONF_SEASON_MODE,
     CONF_SECONDARY_VALVE,
@@ -162,9 +155,8 @@ from .const import (
     NIGHT_MIN_OUTDOOR_FACTOR,
     NIGHT_OUTDOOR_REF_TEMP,
     NIGHT_START_HOUR,
-    SCHEDULE_MODE_APARTMENT,
-    SCHEDULE_MODE_EXTERNAL,
-    SCHEDULE_MODE_HOUSE,
+    ROOM_SCHEDULE_APARTMENT,
+    ROOM_SCHEDULE_ROOM,
     SEASON_MODE_BUILTIN,
     SEASON_MODE_EXTERNAL,
     SENSOR_OUTAGE_GRACE_SECONDS,
@@ -173,7 +165,6 @@ from .const import (
     SUMMER_EXERCISE_VALVE_POSITION,
     SUMMER_VALVE_POSITION,
     TEMP_CONTROL_APARTMENT,
-    TEMP_CONTROL_CUSTOM,
     TEMP_CONTROL_ROOM,
     TRV_COMMAND_DELAY_SECONDS,
     TRV_POSITION_TOLERANCE,
@@ -248,7 +239,6 @@ class HeatingData:
     total_valve_open_percent: int = 0
     auto_learn_enabled: bool = DEFAULT_AUTO_LEARN_ENABLED
     anti_freeze_active: bool = False
-    schedule_mode: str = SCHEDULE_MODE_EXTERNAL
     house_mode: str = MODE_COMFORT
 
 
@@ -548,18 +538,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         return max(MIN_FULL_OPEN_DEMAND, min(MAX_FULL_OPEN_DEMAND, round(val, 1)))
 
     @property
-    def schedule_mode(self) -> str:
-        """Return weekly scheduler level ('house', 'apartment', or 'external')."""
-        raw = self.global_data.get(CONF_SCHEDULE_MODE)
-        if raw in (
-            SCHEDULE_MODE_HOUSE,
-            SCHEDULE_MODE_APARTMENT,
-            SCHEDULE_MODE_EXTERNAL,
-        ):
-            return raw
-        return SCHEDULE_MODE_EXTERNAL
-
-    @property
     def season_mode(self) -> str:
         """Return heating season source ('builtin' or 'external')."""
         raw = self.global_data.get(CONF_SEASON_MODE)
@@ -684,22 +662,18 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             now_utc=now_utc,
         )
 
-    def get_apartment_schedule_mode(self, apt_id: str) -> str:
-        """Return apartment schedule granularity ('apartment' or 'room')."""
-        apt_cfg = next(
-            (a for a in self.apartments_config if a.get(CONF_APARTMENT_ID) == apt_id),
-            None,
-        )
-        if apt_cfg and apt_cfg.get(CONF_APARTMENT_SCHEDULE_MODE) == APT_SCHEDULE_ROOM:
-            return APT_SCHEDULE_ROOM
-        return APT_SCHEDULE_APARTMENT
+    def get_room_schedule_mode(self, zone: dict[str, Any]) -> str:
+        """Return room schedule mode ('apartment' or 'room')."""
+        if not zone.get(CONF_APARTMENT_ID):
+            return ROOM_SCHEDULE_ROOM
+        if zone.get(CONF_ROOM_SCHEDULE_MODE) == ROOM_SCHEDULE_ROOM:
+            return ROOM_SCHEDULE_ROOM
+        return ROOM_SCHEDULE_APARTMENT
 
     def get_weekly_schedule(
         self, scope: str, target_id: str | None = None
     ) -> dict[str, list[str]]:
-        """Return normalized 30-min Comfort/Eco schedule for house, apartment, or room."""
-        if scope == "house":
-            return normalize_weekly_schedule(self.global_data.get(CONF_WEEKLY_SCHEDULE))
+        """Return normalized 30-min Comfort/Eco schedule for an apartment or room."""
         if scope == "apartment" and target_id:
             apt_cfg = next(
                 (a for a in self.apartments_config if a.get(CONF_APARTMENT_ID) == target_id),
@@ -721,6 +695,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         schedule: dict[str, Any],
     ) -> dict[str, list[str]]:
         """Persist a weekly Comfort/Eco schedule without reloading entries."""
+        if scope not in ("apartment", "room", "zone"):
+            raise ValueError(f"Unsupported schedule scope: {scope}")
         norm = normalize_weekly_schedule(schedule)
         domain_data = self.hass.data.setdefault(DOMAIN, {})
         suppress: dict[str, int] = domain_data.setdefault(
@@ -730,13 +706,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
 
         for entry in self.hass.config_entries.async_entries(DOMAIN):
             entry_type = entry.data.get(CONF_ENTRY_TYPE, ENTRY_TYPE_GLOBAL)
-            if scope == "house" and entry_type == ENTRY_TYPE_GLOBAL:
-                new_data = dict(entry.data)
-                new_data[CONF_WEEKLY_SCHEDULE] = norm
-                suppress[entry.entry_id] = suppress.get(entry.entry_id, 0) + 1
-                self.hass.config_entries.async_update_entry(entry, data=new_data)
-                updated = True
-                break
             if scope == "apartment" and target_id:
                 if (
                     entry_type == ENTRY_TYPE_APARTMENT
@@ -1598,6 +1567,10 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             z[CONF_ZONE_ID]
             for z in current_zones
             if z.get(CONF_TEMP_CONTROL_MODE) == TEMP_CONTROL_ROOM
+            or (
+                not z.get(CONF_APARTMENT_ID)
+                and z.get(CONF_TEMP_CONTROL_MODE) != TEMP_CONTROL_APARTMENT
+            )
         }
         for zone in current_zones:
             zid = zone[CONF_ZONE_ID]
@@ -1748,12 +1721,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 parse_time_hhmm(apt.get(CONF_NIGHT_END), DEFAULT_NIGHT_END)
             )
 
-        half_hour_scheduled = self.schedule_mode in (
-            SCHEDULE_MODE_HOUSE,
-            SCHEDULE_MODE_APARTMENT,
-        )
         for hour, minute in sorted(boundaries):
-            if half_hour_scheduled and minute in (0, 30):
+            if minute in (0, 30):
                 continue
             self._time_unsubs.append(
                 async_track_time_change(
@@ -1765,16 +1734,15 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 )
             )
 
-        if half_hour_scheduled:
-            for minute in (0, 30):
-                self._time_unsubs.append(
-                    async_track_time_change(
-                        self.hass,
-                        self._handle_scheduled_boundary,
-                        minute=minute,
-                        second=0,
-                    )
+        for minute in (0, 30):
+            self._time_unsubs.append(
+                async_track_time_change(
+                    self.hass,
+                    self._handle_scheduled_boundary,
+                    minute=minute,
+                    second=0,
                 )
+            )
 
     @callback
     def async_shutdown(self) -> None:
@@ -1809,7 +1777,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         data = self.global_data
         for key in (
             CONF_BOILER_ENTITY,
-            CONF_MODE_ENTITY,
             CONF_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY,
         ):
@@ -1820,10 +1787,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             for key in (
                 CONF_TEMP_ENTITY,
                 CONF_TEMP_BATTERY_ENTITY,
-                CONF_COMFORT_TEMP_ENTITY,
-                CONF_ECO_TEMP_ENTITY,
                 CONF_HOLIDAY_ENTITY,
-                CONF_EXTERNAL_SCHEDULE_ENTITY,
                 CONF_BATTERY_ENTITY,
                 CONF_BATTERY_ENTITY_2,
             ):
@@ -1910,19 +1874,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             return True
         return self._read_bool(season_entity)
 
-    def _resolve_global_mode(self) -> str:
-        """Read global Comfort/Eco mode (defaults to Comfort if unconfigured)."""
-        mode_entity = self.global_data.get(CONF_MODE_ENTITY)
-        if not mode_entity:
-            return MODE_COMFORT
-        mode_state = self.hass.states.get(mode_entity)
-        if mode_state and mode_state.state not in (
-            STATE_UNAVAILABLE,
-            STATE_UNKNOWN,
-        ):
-            return mode_state.state
-        return MODE_COMFORT
-
     def _current_schedule_local_dt(self) -> datetime:
         """Return local datetime used for 30-min weekly schedule evaluation."""
         now_local = dt_util.now()
@@ -1932,61 +1883,26 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             )
         return now_local
 
-    def _resolve_external_entity_mode(
-        self, entity_id: str, fallback_mode: str
-    ) -> str:
-        """Resolve Comfort/Eco from a per-room external HA schedule/calendar/helper entity."""
-        state = self.hass.states.get(entity_id)
-        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            return fallback_mode
-        val = str(state.state).strip().lower()
-        if val in (STATE_ON, "true", MODE_COMFORT.lower()):
-            return MODE_COMFORT
-        return MODE_ECO
-
     def _resolve_zone_mode(
         self,
         zone: dict[str, Any],
         local_dt: datetime,
-        fallback_global_mode: str,
     ) -> str:
-        """Resolve effective Comfort/Eco mode for a zone from house/apt/room/external schedule."""
-        mode = self.schedule_mode
-        if mode == SCHEDULE_MODE_HOUSE:
-            return (
-                MODE_COMFORT
-                if is_comfort_at(self.get_weekly_schedule("house"), local_dt)
-                else MODE_ECO
-            )
-        if mode == SCHEDULE_MODE_APARTMENT:
-            apt_id = zone.get(CONF_APARTMENT_ID)
-            if apt_id and self.get_apartment_schedule_mode(apt_id) == APT_SCHEDULE_ROOM:
-                sched = self.get_weekly_schedule("room", zone[CONF_ZONE_ID])
-            elif apt_id:
-                sched = self.get_weekly_schedule("apartment", apt_id)
-            else:
-                sched = self.get_weekly_schedule("room", zone[CONF_ZONE_ID])
-            return MODE_COMFORT if is_comfort_at(sched, local_dt) else MODE_ECO
-
-        if ext_ent := zone.get(CONF_EXTERNAL_SCHEDULE_ENTITY):
-            return self._resolve_external_entity_mode(ext_ent, fallback_global_mode)
-        return fallback_global_mode
+        """Resolve Comfort/Eco mode for a zone from room or apartment weekly schedule."""
+        apt_id = zone.get(CONF_APARTMENT_ID)
+        if not apt_id or self.get_room_schedule_mode(zone) == ROOM_SCHEDULE_ROOM:
+            sched = self.get_weekly_schedule("room", zone[CONF_ZONE_ID])
+        else:
+            sched = self.get_weekly_schedule("apartment", apt_id)
+        return MODE_COMFORT if is_comfort_at(sched, local_dt) else MODE_ECO
 
     def _resolve_house_summary_mode(
         self,
         zone_modes: dict[str, str],
-        local_dt: datetime,
-        fallback_global_mode: str,
     ) -> str:
-        """Return house-level summary ('Comfort', 'Eco', or 'Mixed') for header display."""
-        if self.schedule_mode == SCHEDULE_MODE_HOUSE:
-            return (
-                MODE_COMFORT
-                if is_comfort_at(self.get_weekly_schedule("house"), local_dt)
-                else MODE_ECO
-            )
+        """Return house-level summary ('Comfort', 'Eco', or 'Mixed')."""
         if not zone_modes:
-            return fallback_global_mode
+            return MODE_COMFORT
         unique = {m.lower() for m in zone_modes.values()}
         if unique == {MODE_COMFORT.lower()}:
             return MODE_COMFORT
@@ -1994,33 +1910,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             return MODE_ECO
         return "Mixed"
 
-    def _resolve_target_value(
-        self,
-        zone: dict[str, Any],
-        entity_key: str,
-        value_key: str,
-        default: float,
-    ) -> float:
-        """Resolve a target temperature from an entity or fixed numeric value."""
-        if entity_id := zone.get(entity_key):
-            val = self._read_float(entity_id)
-            if val is not None:
-                return val
-
-        raw_value = zone.get(value_key, default)
-        if isinstance(raw_value, str) and "." in raw_value:
-            val = self._read_float(raw_value)
-            if val is not None:
-                return val
-            return default
-        try:
-            return float(raw_value)
-        except (TypeError, ValueError):
-            return default
-
     def _resolve_zone_comfort_eco(self, zone: dict[str, Any]) -> tuple[float, float]:
         """Resolve Comfort and Eco temperatures based on room temp_control_mode."""
-        mode = zone.get(CONF_TEMP_CONTROL_MODE, TEMP_CONTROL_CUSTOM)
+        mode = zone.get(CONF_TEMP_CONTROL_MODE, TEMP_CONTROL_ROOM)
         apt_id = zone.get(CONF_APARTMENT_ID)
         zid = zone[CONF_ZONE_ID]
 
@@ -2034,30 +1926,15 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 self.apartment_eco_temps[apt_id],
             )
 
-        if mode == TEMP_CONTROL_ROOM:
-            return (
-                self.zone_comfort_temps.get(
-                    zid,
-                    float(zone.get(CONF_COMFORT_TARGET, DEFAULT_COMFORT_TARGET)),
-                ),
-                self.zone_eco_temps.get(
-                    zid, float(zone.get(CONF_ECO_TARGET, DEFAULT_ECO_TARGET))
-                ),
-            )
-
-        comfort_temp = self._resolve_target_value(
-            zone,
-            CONF_COMFORT_TEMP_ENTITY,
-            CONF_COMFORT_TARGET,
-            DEFAULT_COMFORT_TARGET,
+        return (
+            self.zone_comfort_temps.get(
+                zid,
+                float(zone.get(CONF_COMFORT_TARGET, DEFAULT_COMFORT_TARGET)),
+            ),
+            self.zone_eco_temps.get(
+                zid, float(zone.get(CONF_ECO_TARGET, DEFAULT_ECO_TARGET))
+            ),
         )
-        eco_temp = self._resolve_target_value(
-            zone,
-            CONF_ECO_TEMP_ENTITY,
-            CONF_ECO_TARGET,
-            DEFAULT_ECO_TARGET,
-        )
-        return comfort_temp, eco_temp
 
     def _get_effective_target_temp(
         self,
@@ -2303,7 +2180,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             if boiler_on:
                 return
 
-            global_mode = self._resolve_global_mode()
             now_utc = dt_util.utcnow()
             local_dt = self._current_schedule_local_dt()
 
@@ -2342,7 +2218,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         continue
                     if current_temp is None or temp_disconnected:
                         continue
-                    zone_mode = self._resolve_zone_mode(zone, local_dt, global_mode)
+                    zone_mode = self._resolve_zone_mode(zone, local_dt)
                     _, _, _, target, boost_active, _, _ = (
                         self._resolve_zone_effective_target(
                             zone, zone_mode, window_open, now_utc
@@ -2550,14 +2426,11 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         # 1. Summer mode (heating season toggle is off)
         if season_on is False:
             local_dt = self._current_schedule_local_dt()
-            fallback_mode = self._resolve_global_mode()
             summer_zone_modes = {
-                z[CONF_ZONE_ID]: self._resolve_zone_mode(z, local_dt, fallback_mode)
+                z[CONF_ZONE_ID]: self._resolve_zone_mode(z, local_dt)
                 for z in zones
             }
-            house_summary = self._resolve_house_summary_mode(
-                summer_zone_modes, local_dt, fallback_mode
-            )
+            house_summary = self._resolve_house_summary_mode(summer_zone_modes)
             self._night_locked_groups.clear()
             self._night_predicted_temps.clear()
             self._night_target_valves.clear()
@@ -2689,7 +2562,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         active_mode=(
                             MODE_ECO
                             if hol_active
-                            else summer_zone_modes.get(zid, fallback_mode)
+                            else summer_zone_modes.get(zid, MODE_COMFORT)
                         ),
                     )
                 await self._async_dispatch_notifications(
@@ -2712,7 +2585,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     total_valve_open_percent=total_open,
                     auto_learn_enabled=self.auto_learn_enabled,
                     anti_freeze_active=True,
-                    schedule_mode=self.schedule_mode,
                     house_mode=house_summary,
                 )
 
@@ -2770,7 +2642,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     active_mode=(
                         MODE_ECO
                         if hol_active
-                        else summer_zone_modes.get(zid, fallback_mode)
+                        else summer_zone_modes.get(zid, MODE_COMFORT)
                     ),
                 )
                 await self._async_write_zone_valve(
@@ -2790,20 +2662,16 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 zones=zone_states,
                 boiler_unavailable=self.boiler_unavailable,
                 total_valve_open_percent=total_open,
-                schedule_mode=self.schedule_mode,
                 house_mode=house_summary,
             )
 
         self._cancel_anti_seize()
-        global_mode = self._resolve_global_mode()
         local_dt = self._current_schedule_local_dt()
         zone_modes = {
-            z[CONF_ZONE_ID]: self._resolve_zone_mode(z, local_dt, global_mode)
+            z[CONF_ZONE_ID]: self._resolve_zone_mode(z, local_dt)
             for z in zones
         }
-        house_summary = self._resolve_house_summary_mode(
-            zone_modes, local_dt, global_mode
-        )
+        house_summary = self._resolve_house_summary_mode(zone_modes)
         boiler_on = (
             self.simulated_boiler_on
             if self.dry_run
@@ -3254,7 +3122,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 active_mode=(
                     MODE_ECO
                     if holiday_map[zid]
-                    else zone_modes.get(zid, global_mode)
+                    else zone_modes.get(zid, MODE_COMFORT)
                 ),
                 learning_samples_loss=self._learning_samples_loss.get(zid, 0),
                 learning_samples_heat=self._learning_samples_heat.get(zid, 0),
@@ -3283,7 +3151,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             total_valve_open_percent=self._total_valve_open_percent,
             auto_learn_enabled=self.auto_learn_enabled,
             anti_freeze_active=any(anti_freeze_map.values()),
-            schedule_mode=self.schedule_mode,
             house_mode=house_summary,
         )
 

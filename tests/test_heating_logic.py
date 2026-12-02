@@ -26,7 +26,6 @@ from custom_components.zonetherm.const import (
     CONF_ANTI_FREEZE_TEMP,
     CONF_APARTMENT_ID,
     CONF_APARTMENT_NAME,
-    CONF_APARTMENT_SCHEDULE_MODE,
     CONF_APARTMENTS,
     CONF_AUTO_LEARN_ENABLED,
     CONF_BOILER_ENTITY,
@@ -39,11 +38,9 @@ from custom_components.zonetherm.const import (
     CONF_DRY_RUN,
     CONF_ECO_TARGET,
     CONF_ENTRY_TYPE,
-    CONF_EXTERNAL_SCHEDULE_ENTITY,
     CONF_HEATING_COEFFICIENT,
     CONF_ICON,
     CONF_MIN_TOTAL_VALVE_OPEN,
-    CONF_MODE_ENTITY,
     CONF_NIGHT_END,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_LOSS_RATE,
@@ -53,8 +50,8 @@ from custom_components.zonetherm.const import (
     CONF_OUTDOOR_TEMP_ENTITY,
     CONF_POST_VENTILATION_DELAY,
     CONF_PRIMARY_VALVE,
+    CONF_ROOM_SCHEDULE_MODE,
     CONF_ROOMS_THRESHOLD,
-    CONF_SCHEDULE_MODE,
     CONF_SEASON_ENTITY,
     CONF_SEASON_MODE,
     CONF_TEMP_BATTERY_ENTITY,
@@ -68,8 +65,6 @@ from custom_components.zonetherm.const import (
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
     CONF_ZONES,
-    APT_SCHEDULE_APARTMENT,
-    APT_SCHEDULE_ROOM,
     DEFAULT_UPDATE_INTERVAL,
     DEFAULT_VENTILATION_TEMP_DROP,
     DOMAIN,
@@ -77,9 +72,8 @@ from custom_components.zonetherm.const import (
     ENTRY_TYPE_GLOBAL,
     MODE_COMFORT,
     MODE_ECO,
-    SCHEDULE_MODE_APARTMENT,
-    SCHEDULE_MODE_EXTERNAL,
-    SCHEDULE_MODE_HOUSE,
+    ROOM_SCHEDULE_APARTMENT,
+    ROOM_SCHEDULE_ROOM,
     SEASON_MODE_BUILTIN,
     SEASON_MODE_EXTERNAL,
     SECTION_ANTI_SEIZE_FREEZE,
@@ -92,7 +86,6 @@ from custom_components.zonetherm.const import (
     SECTION_NOTIFICATIONS,
     SECTION_REGULATION_CYCLE,
     SECTION_ROOM_HARDWARE,
-    SECTION_SCHEDULE_CONFIG,
     SECTION_SYSTEM_ENTITIES,
     SECTION_THERMAL_MODEL,
     SECTION_THERMAL_NIGHT,
@@ -103,7 +96,6 @@ from custom_components.zonetherm.const import (
     SERVICE_SET_WEEKLY_SCHEDULE,
     SUBENTRY_TYPE_ROOM,
     TEMP_CONTROL_APARTMENT,
-    TEMP_CONTROL_CUSTOM,
     TEMP_CONTROL_ROOM,
     VENTILATION_MODE_OFF,
     VENTILATION_MODE_TEMP_DROP,
@@ -111,11 +103,13 @@ from custom_components.zonetherm.const import (
 )
 
 from .conftest import (
+    ALL_COMFORT_SCHEDULE,
+    ALL_ECO_SCHEDULE,
     TEST_BOILER_ENTITY,
-    TEST_MODE_ENTITY,
     TEST_OUTDOOR_TEMP_ENTITY,
     TEST_SEASON_ENTITY,
     ServiceRecorder,
+    async_set_zone_mode,
     create_mock_entry,
     make_zone,
     setup_initial_states,
@@ -149,7 +143,7 @@ async def _setup_integration(
         outdoor_temp=outdoor_temp,
         season_on=season_on,
     )
-    entry = create_mock_entry(zones, weather_entity=weather_entity)
+    entry = create_mock_entry(zones, weather_entity=weather_entity, mode=mode)
     entry.add_to_hass(hass)
     if global_extra:
         hass.config_entries.async_update_entry(entry, data={**entry.data, **global_extra})
@@ -406,10 +400,10 @@ async def test_night_predictive_positioning_and_silent_lock(
         hass,
         default_zones,
         dry_run=False,
+        mode=MODE_ECO,
         initial_temp=21.0,
         outdoor_temp=-3.0,
     )
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
     await hass.async_block_till_done()
     service_recorder.clear()
 
@@ -587,13 +581,12 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
-    # Step 1 -> skips global_details when apartment schedule + builtin season + anti-freeze off
+    # Step 1 -> directly opens apartments when builtin season + anti-freeze off
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {
             SECTION_SYSTEM_ENTITIES: {CONF_BOILER_ENTITY: TEST_BOILER_ENTITY},
             SECTION_HEATING_SEASON: {CONF_SEASON_MODE: SEASON_MODE_BUILTIN},
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT},
             SECTION_WEATHER_OUTDOOR: {CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY},
             SECTION_REGULATION_CYCLE: {},
             SECTION_THERMAL_MODEL: {},
@@ -636,13 +629,13 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
                 CONF_COMFORT_TARGET: 22.0,
                 CONF_ECO_TARGET: 19.0,
             },
-            SECTION_APARTMENT_SCHEDULE: {
-                CONF_APARTMENT_SCHEDULE_MODE: APT_SCHEDULE_ROOM,
-            },
+            SECTION_APARTMENT_SCHEDULE: {},
             CONF_ADD_ANOTHER: False,
         },
     )
-    # Second Floor selected per-room schedule -> skips apartments_schedule straight to setup_rooms menu
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "apartments_schedule"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "setup_rooms"
     result = await hass.config_entries.flow.async_configure(
@@ -814,7 +807,7 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
         is None
     )
 
-    # 4. Reconfigure Kitchen to "custom" mode
+    # 4. Reconfigure Kitchen back to "room" temps and per-room weekly schedule override
     sub_result = await hass.config_entries.subentries.async_init(
         (main_apt_entry.entry_id, SUBENTRY_TYPE_ROOM),
         context={
@@ -829,13 +822,15 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
                 CONF_ZONE_NAME: "Kitchen",
                 CONF_TEMP_ENTITY: "sensor.kitchen_temp",
                 CONF_PRIMARY_VALVE: "number.kitchen_valve",
-                CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_CUSTOM,
+                CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_ROOM,
+                CONF_ROOM_SCHEDULE_MODE: ROOM_SCHEDULE_ROOM,
             },
             SECTION_THERMAL_NIGHT: {},
             SECTION_VENTILATION_UI: {},
+            SECTION_WEEKLY_SCHEDULE: {"mon": "07:00-10:00"},
         },
     )
-    assert sub_result["step_id"] == "zone_custom_temps"
+    assert sub_result["step_id"] == "zone_room_temps"
     sub_result = await hass.config_entries.subentries.async_configure(
         sub_result["flow_id"],
         {CONF_COMFORT_TARGET: 22.0, CONF_ECO_TARGET: 18.0},
@@ -848,8 +843,20 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
         ]
         == 22.0
     )
+    assert (
+        main_apt_entry.subentries[subentry.subentry_id].data[
+            CONF_ROOM_SCHEDULE_MODE
+        ]
+        == ROOM_SCHEDULE_ROOM
+    )
+    assert (
+        main_apt_entry.subentries[subentry.subentry_id].data[
+            CONF_WEEKLY_SCHEDULE
+        ]["mon"]
+        == ["07:00-10:00"]
+    )
 
-    # 5. Edit apartment settings (switching room -> apartment opens edit_apartment_schedule!)
+    # 5. Edit apartment settings (always proceeds to edit_apartment_schedule)
     apt_opt = await hass.config_entries.options.async_init(
         second_apt_entry.entry_id
     )
@@ -865,9 +872,7 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
                 CONF_COMFORT_TARGET: 22.5,
                 CONF_ECO_TARGET: 19.0,
             },
-            SECTION_APARTMENT_SCHEDULE: {
-                CONF_APARTMENT_SCHEDULE_MODE: APT_SCHEDULE_APARTMENT,
-            },
+            SECTION_APARTMENT_SCHEDULE: {},
         },
     )
     assert apt_opt["step_id"] == "edit_apartment_schedule"
@@ -885,7 +890,7 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
     hub_schema = hub_opt["data_schema"].schema
     assert hub_schema[SECTION_SYSTEM_ENTITIES].options["collapsed"] is False
     assert hub_schema[SECTION_HEATING_SEASON].options["collapsed"] is False
-    assert hub_schema[SECTION_SCHEDULE_CONFIG].options["collapsed"] is False
+    assert "schedule_config" not in hub_schema
     assert hub_schema[SECTION_WEATHER_OUTDOOR].options["collapsed"] is True
     assert hub_schema[SECTION_REGULATION_CYCLE].options["collapsed"] is True
     assert hub_schema[SECTION_THERMAL_MODEL].options["collapsed"] is True
@@ -902,7 +907,6 @@ async def test_config_and_options_flow(hass: HomeAssistant) -> None:
                 CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
             },
             SECTION_HEATING_SEASON: {CONF_SEASON_MODE: SEASON_MODE_BUILTIN},
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT},
             SECTION_WEATHER_OUTDOOR: {CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY},
             SECTION_REGULATION_CYCLE: {CONF_UPDATE_INTERVAL: 4},
             SECTION_THERMAL_MODEL: {},
@@ -930,20 +934,24 @@ async def test_boiler_stop_new_demand_live_entities_and_input_number(
     freezer: FrozenDateTimeFactory,
     service_recorder: ServiceRecorder,
 ) -> None:
-    """Test boiler stop, closed valve reopening, live number entities, and input_number."""
+    """Test boiler stop, closed valve reopening, and live number entities."""
     freezer.move_to(datetime(2026, 11, 28, 12, 0, 0, tzinfo=PRAGUE_TZ))
     zones = [
         make_zone(
             "kitchen",
             "Kitchen",
             coefficient=1.0,
-            comfort_temp_entity="input_number.kitchen_comfort",
-            eco_temp_entity="input_number.kitchen_eco",
+            comfort_target=22.0,
+            eco_target=18.0,
+            weekly_schedule=ALL_COMFORT_SCHEDULE,
         ),
-        make_zone("bedroom", "Bedroom", coefficient=1.0),
+        make_zone(
+            "bedroom",
+            "Bedroom",
+            coefficient=1.0,
+            weekly_schedule=ALL_COMFORT_SCHEDULE,
+        ),
     ]
-    hass.states.async_set("input_number.kitchen_comfort", "22.0")
-    hass.states.async_set("input_number.kitchen_eco", "18.0")
 
     setup_initial_states(hass, zones, initial_temp=21.0)
     entry = MockConfigEntry(
@@ -952,7 +960,6 @@ async def test_boiler_stop_new_demand_live_entities_and_input_number(
         unique_id=DOMAIN,
         data={
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             CONF_MIN_TOTAL_VALVE_OPEN: 0,
@@ -1143,11 +1150,11 @@ async def test_night_predictive_uses_weather_hourly_forecast(
         hass,
         default_zones,
         dry_run=False,
+        mode=MODE_ECO,
         initial_temp=21.0,
         outdoor_temp=6.0,
         weather_entity=weather_entity,
     )
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
     await hass.async_block_till_done()
     service_recorder.clear()
 
@@ -1231,12 +1238,12 @@ async def test_night_predictive_weather_fallback_to_outdoor_sensor(
     assert kitchen_pred.attributes["outdoor_factor"] == round(24.0 / 18.0, 3)
 
 
-async def test_apartment_room_and_custom_modes_live_control(
+async def test_apartment_and_room_modes_live_control(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     service_recorder: ServiceRecorder,
 ) -> None:
-    """Test Apartment, built-in Room, and Custom modes together with apartment holiday."""
+    """Test Apartment and per-Room temperature modes together with apartment holiday."""
     freezer.move_to(datetime(2026, 11, 28, 12, 0, 0, tzinfo=PRAGUE_TZ))
     apartments = [
         {
@@ -1244,6 +1251,7 @@ async def test_apartment_room_and_custom_modes_live_control(
             CONF_APARTMENT_NAME: "Main Apartment",
             CONF_COMFORT_TARGET: 21.0,
             CONF_ECO_TARGET: 18.0,
+            CONF_WEEKLY_SCHEDULE: ALL_COMFORT_SCHEDULE,
         }
     ]
     zones = [
@@ -1268,22 +1276,23 @@ async def test_apartment_room_and_custom_modes_live_control(
                 "kitchen",
                 "Kitchen",
                 coefficient=1.0,
-                comfort_temp_entity="input_number.kitchen_comfort",
+                comfort_target=22.0,
+                eco_target=18.0,
+                weekly_schedule=ALL_COMFORT_SCHEDULE,
             ),
-            CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_CUSTOM,
+            CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_ROOM,
         },
     ]
 
-    hass.states.async_set("input_number.kitchen_comfort", "22.0")
     setup_initial_states(hass, zones, initial_temp=20.5)
 
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="ZoneTherm",
         unique_id=DOMAIN,
+        version=3,
         data={
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
         },
@@ -1513,7 +1522,6 @@ async def test_room_presets_and_icons(hass: HomeAssistant) -> None:
         {
             SECTION_SYSTEM_ENTITIES: {CONF_BOILER_ENTITY: TEST_BOILER_ENTITY},
             SECTION_HEATING_SEASON: {},
-            SECTION_SCHEDULE_CONFIG: {},
             SECTION_WEATHER_OUTDOOR: {},
             SECTION_REGULATION_CYCLE: {},
             SECTION_THERMAL_MODEL: {},
@@ -1522,8 +1530,6 @@ async def test_room_presets_and_icons(hass: HomeAssistant) -> None:
             SECTION_ANTI_SEIZE_FREEZE: {},
         },
     )
-    assert result["step_id"] == "global_details"
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "apartments"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -1538,6 +1544,8 @@ async def test_room_presets_and_icons(hass: HomeAssistant) -> None:
             CONF_ADD_ANOTHER: False,
         },
     )
+    assert result["step_id"] == "apartments_schedule"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "setup_rooms"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"next_step_id": "wizard_finish"}
@@ -1688,20 +1696,12 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
                 CONF_SEASON_MODE: SEASON_MODE_EXTERNAL,
                 CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             },
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_EXTERNAL},
             SECTION_WEATHER_OUTDOOR: {},
             SECTION_REGULATION_CYCLE: {},
             SECTION_THERMAL_MODEL: {},
             SECTION_VENTILATION_DEFAULTS: {},
             SECTION_HARDWARE_PROTECTION: {},
             SECTION_ANTI_SEIZE_FREEZE: {},
-        },
-    )
-    assert result["step_id"] == "global_details"
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
         },
     )
     assert result["step_id"] == "apartments"
@@ -1718,6 +1718,9 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
             CONF_ADD_ANOTHER: True,
         },
     )
+    assert result["step_id"] == "apartments_schedule"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "apartments"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {
@@ -1731,6 +1734,8 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
             CONF_ADD_ANOTHER: False,
         },
     )
+    assert result["step_id"] == "apartments_schedule"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "setup_rooms"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"next_step_id": "wizard_finish"}
@@ -1795,13 +1800,13 @@ async def test_dashboard_layout_prefill_and_battery_discovery(
     assert "zonetherm/dashboard_config" in hass.data[WS_DOMAIN]
     dry_run_state = hass.states.get("switch.zonetherm_dry_run")
     assert dry_run_state.attributes["boiler_entity"] == TEST_BOILER_ENTITY
-    assert dry_run_state.attributes["mode_entity"] == TEST_MODE_ENTITY
+    assert "mode_entity" not in dry_run_state.attributes
     assert dry_run_state.attributes["season_entity"] == TEST_SEASON_ENTITY
 
     layout = build_dashboard_layout(hass)
     assert layout["title"] == "Vytápění"
     assert layout["header"]["boiler_entity"] == TEST_BOILER_ENTITY
-    assert layout["header"]["mode_entity"] == TEST_MODE_ENTITY
+    assert "mode_entity" not in layout["header"]
     assert layout["header"]["season_entity"] == TEST_SEASON_ENTITY
     assert layout["header"]["rooms_threshold_entity"] == "number.zonetherm_rooms_threshold"
     assert len(layout["header"]["apartments"]) == 2
@@ -2033,7 +2038,6 @@ async def test_night_thermal_cycle_dual_trv_overheat_and_unlock(
 
     freezer.move_to(datetime(2026, 11, 28, 20, 59, 0, tzinfo=PRAGUE_TZ))
     hass.states.async_set(TEST_BOILER_ENTITY, "off")
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
     hass.states.async_set(TEST_SEASON_ENTITY, "on")
     hass.states.async_set(TEST_OUTDOOR_TEMP_ENTITY, "-3.0")
 
@@ -2063,7 +2067,6 @@ async def test_night_thermal_cycle_dual_trv_overheat_and_unlock(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
         },
@@ -2072,12 +2075,14 @@ async def test_night_thermal_cycle_dual_trv_overheat_and_unlock(
         domain=DOMAIN,
         title="Apt Beta",
         unique_id=f"{DOMAIN}_apt_beta",
+        version=3,
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
             CONF_APARTMENT_ID: "apt_beta",
             CONF_APARTMENT_NAME: "Apt Beta",
             CONF_COMFORT_TARGET: 22.0,
             CONF_ECO_TARGET: 20.0,
+            CONF_WEEKLY_SCHEDULE: ALL_ECO_SCHEDULE,
         },
         subentries_data=[
             {
@@ -2138,6 +2143,7 @@ async def test_night_thermal_cycle_dual_trv_overheat_and_unlock(
             CONF_APARTMENT_NAME: "Apt Alpha",
             CONF_COMFORT_TARGET: 20.0,
             CONF_ECO_TARGET: 19.0,
+            CONF_WEEKLY_SCHEDULE: ALL_ECO_SCHEDULE,
         },
         subentries_data=[
             {
@@ -2292,7 +2298,6 @@ async def test_night_lock_morning_comfort_transition_does_not_close_valves(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             CONF_ROOMS_THRESHOLD: 1,
@@ -2307,7 +2312,6 @@ async def test_night_lock_morning_comfort_transition_does_not_close_valves(
             CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
             CONF_APARTMENT_ID: "apt_k",
             CONF_APARTMENT_NAME: "Kadlecovi",
-            CONF_APARTMENT_SCHEDULE_MODE: APT_SCHEDULE_APARTMENT,
             CONF_COMFORT_TARGET: 22.0,
             CONF_ECO_TARGET: 18.0,
             CONF_NIGHT_START: "21:30",
@@ -2442,10 +2446,10 @@ async def test_mixed_night_mode_locked_and_unlocked_zones(
         zones,
         dry_run=False,
         boiler_on=False,
+        mode=MODE_ECO,
         initial_temp=21.2,
         outdoor_temp=-3.0,
     )
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
     hass.states.async_set("sensor.bedroom_temp", "18.3")
     await hass.async_block_till_done()
     service_recorder.clear()
@@ -2547,6 +2551,7 @@ async def test_per_apartment_custom_night_schedules(
             CONF_ECO_TARGET: 19.0,
             CONF_NIGHT_START: "20:30:00",
             CONF_NIGHT_END: "06:00:00",
+            CONF_WEEKLY_SCHEDULE: ALL_ECO_SCHEDULE,
         },
         {
             CONF_APARTMENT_ID: "apt_late",
@@ -2555,6 +2560,7 @@ async def test_per_apartment_custom_night_schedules(
             CONF_ECO_TARGET: 19.0,
             CONF_NIGHT_START: "22:30:00",
             CONF_NIGHT_END: "08:00:00",
+            CONF_WEEKLY_SCHEDULE: ALL_ECO_SCHEDULE,
         },
     ]
     zones = [
@@ -2592,7 +2598,6 @@ async def test_per_apartment_custom_night_schedules(
         unique_id=DOMAIN,
         data={
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
         },
@@ -2608,7 +2613,6 @@ async def test_per_apartment_custom_night_schedules(
         {"entity_id": "switch.zonetherm_dry_run"},
         blocking=True,
     )
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
     hass.states.async_set("sensor.early_bed_temp", "18.3")
     hass.states.async_set("sensor.late_bed_temp", "19.5")
     hass.states.async_set("sensor.late_living_temp", "19.5")
@@ -2738,6 +2742,8 @@ async def test_per_apartment_custom_night_schedules(
             },
         },
     )
+    assert opt_res["step_id"] == "edit_apartment_schedule"
+    opt_res = await hass.config_entries.options.async_configure(opt_res["flow_id"], {})
     assert opt_res["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert apt_entry.data[CONF_NIGHT_START] == "23:15:00"
@@ -2765,7 +2771,6 @@ async def test_configurable_cycle_interval_and_ventilation_drop(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             CONF_UPDATE_INTERVAL: 5,
@@ -2824,7 +2829,6 @@ async def test_configurable_cycle_interval_and_ventilation_drop(
                 CONF_SEASON_MODE: SEASON_MODE_EXTERNAL,
                 CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             },
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_EXTERNAL},
             SECTION_WEATHER_OUTDOOR: {CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY},
             SECTION_REGULATION_CYCLE: {
                 CONF_UPDATE_INTERVAL: 2,
@@ -2835,13 +2839,6 @@ async def test_configurable_cycle_interval_and_ventilation_drop(
             },
             SECTION_HARDWARE_PROTECTION: {},
             SECTION_ANTI_SEIZE_FREEZE: {},
-        },
-    )
-    assert opt_res["step_id"] == "global_details"
-    opt_res = await hass.config_entries.options.async_configure(
-        opt_res["flow_id"],
-        {
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
         },
     )
     assert opt_res["type"] is FlowResultType.CREATE_ENTRY
@@ -3036,10 +3033,10 @@ async def test_window_ventilation_ignored_when_not_heating_at_night(
         zones,
         dry_run=False,
         boiler_on=False,
+        mode=MODE_ECO,
         initial_temp=21.2,
         outdoor_temp=-3.0,
     )
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
     hass.states.async_set("sensor.living_room_temp", "19.5")
     await hass.async_block_till_done()
 
@@ -3325,7 +3322,6 @@ async def test_post_ventilation_delay_and_reopen_interrupt(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             "post_ventilation_delay": 4,
@@ -3453,7 +3449,6 @@ async def test_boiler_anti_short_cycling_and_flow_protection(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             "min_boiler_run_minutes": 10,
@@ -3579,7 +3574,6 @@ async def test_boiler_failsafe_heartbeat(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             CONF_UPDATE_INTERVAL: 10,
@@ -3657,6 +3651,7 @@ async def test_zone_boost_quorum_bypass_and_night_unlock(
             comfort_target=21.0,
             eco_target=18.0,
             night_lock_enabled=True,
+            weekly_schedule=ALL_ECO_SCHEDULE,
         ),
         make_zone(
             "living_room",
@@ -3665,6 +3660,7 @@ async def test_zone_boost_quorum_bypass_and_night_unlock(
             comfort_target=21.0,
             eco_target=18.0,
             night_lock_enabled=True,
+            weekly_schedule=ALL_ECO_SCHEDULE,
         ),
         make_zone(
             "bedroom",
@@ -3673,6 +3669,7 @@ async def test_zone_boost_quorum_bypass_and_night_unlock(
             comfort_target=21.0,
             eco_target=18.0,
             night_lock_enabled=True,
+            weekly_schedule=ALL_ECO_SCHEDULE,
         ),
     ]
     setup_initial_states(
@@ -3690,7 +3687,6 @@ async def test_zone_boost_quorum_bypass_and_night_unlock(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             "min_boiler_run_minutes": 0,
@@ -3813,7 +3809,7 @@ async def test_zone_boost_quorum_bypass_and_night_unlock(
     # Daytime Comfort=21.0, living_room=19.8 (normal diff 1.2, boost diff 3.2), bedroom=20.2 (normal diff 0.8)
     # -> bedroom stays 0.8 / 1.2 * 95 = 65% instead of being throttled to 0.8 / 3.2 * 95 = 25%
     freezer.move_to(datetime(2026, 11, 30, 14, 0, 0, tzinfo=PRAGUE_TZ))
-    hass.states.async_set(TEST_MODE_ENTITY, "Comfort")
+    await async_set_zone_mode(hass, entry, MODE_COMFORT)
     hass.states.async_set("sensor.kitchen_temp", "22.0")
     hass.states.async_set("sensor.living_room_temp", "19.8")
     hass.states.async_set("sensor.bedroom_temp", "20.2")
@@ -3877,20 +3873,12 @@ async def test_auto_learn_locking_and_manual_override(
                 CONF_SEASON_MODE: SEASON_MODE_EXTERNAL,
                 CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             },
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_EXTERNAL},
             SECTION_WEATHER_OUTDOOR: {CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY},
             SECTION_REGULATION_CYCLE: {CONF_UPDATE_INTERVAL: 3},
             SECTION_THERMAL_MODEL: {CONF_AUTO_LEARN_ENABLED: False},
             SECTION_VENTILATION_DEFAULTS: {},
             SECTION_HARDWARE_PROTECTION: {},
             SECTION_ANTI_SEIZE_FREEZE: {CONF_ANTI_FREEZE_ENABLED: False},
-        },
-    )
-    assert opt_res["step_id"] == "global_details"
-    opt_res = await hass.config_entries.options.async_configure(
-        opt_res["flow_id"],
-        {
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
         },
     )
     assert opt_res["type"] is FlowResultType.CREATE_ENTRY
@@ -3949,8 +3937,20 @@ async def test_auto_learn_night_loss_and_heating_coefficient(
     """Test self-learning calibration of night_loss_rate and heating_coefficient."""
     freezer.move_to(datetime(2026, 11, 29, 22, 0, 0, tzinfo=PRAGUE_TZ))
     zones = [
-        make_zone("fast_room", "Fast Room", coefficient=1.0, night_loss_rate=0.15),
-        make_zone("slow_room", "Slow Room", coefficient=1.0, night_loss_rate=0.15),
+        make_zone(
+            "fast_room",
+            "Fast Room",
+            coefficient=1.0,
+            night_loss_rate=0.15,
+            weekly_schedule=ALL_COMFORT_SCHEDULE,
+        ),
+        make_zone(
+            "slow_room",
+            "Slow Room",
+            coefficient=1.0,
+            night_loss_rate=0.15,
+            weekly_schedule=ALL_COMFORT_SCHEDULE,
+        ),
     ]
     setup_initial_states(
         hass,
@@ -3967,7 +3967,6 @@ async def test_auto_learn_night_loss_and_heating_coefficient(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             CONF_AUTO_LEARN_ENABLED: True,
@@ -4190,7 +4189,6 @@ async def test_holiday_overlapping_apartments_and_rooms(
     freezer.move_to(datetime(2026, 11, 29, 12, 0, 0, tzinfo=PRAGUE_TZ))
     hass.states.async_set(TEST_BOILER_ENTITY, "off")
     hass.states.async_set(TEST_SEASON_ENTITY, "on")
-    hass.states.async_set(TEST_MODE_ENTITY, "Comfort")
     for name in (
         "apt_beta_obyvak",
         "apt_beta_loznice",
@@ -4207,7 +4205,6 @@ async def test_holiday_overlapping_apartments_and_rooms(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
         },
     )
@@ -4609,7 +4606,7 @@ async def test_anti_freeze_off_season_and_window_override(
     # 5. In-season: window open + night lock (22:00) + Eco + rooms_threshold=2 still heats freezing room
     freezer.move_to(datetime(2026, 11, 29, 22, 0, 0, tzinfo=PRAGUE_TZ))
     hass.states.async_set(TEST_SEASON_ENTITY, "on")
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
+    await async_set_zone_mode(hass, entry, MODE_ECO)
     await hass.services.async_call(
         "number",
         "set_value",
@@ -4728,12 +4725,12 @@ async def test_trv_and_window_sensor_unavailability_and_zone_flow_diagnostics(
     )
 
 
-async def test_weekly_schedule_house_30min_transitions_and_overrides(
+async def test_weekly_schedule_apartment_30min_transitions_and_overrides(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     service_recorder: ServiceRecorder,
 ) -> None:
-    """Test house-level 30-min weekly calendar transitions and Boost/Holiday precedence."""
+    """Test apartment-level 30-min weekly calendar transitions and Boost/Holiday precedence."""
     from custom_components.zonetherm.schedule import DEFAULT_WEEKLY_SCHEDULE
 
     # Monday 2026-11-30 06:15 Prague time (inside 06:00-06:30 Comfort slot)
@@ -4742,27 +4739,63 @@ async def test_weekly_schedule_house_30min_transitions_and_overrides(
         **DEFAULT_WEEKLY_SCHEDULE,
         "mon": ["06:00-06:30", "18:00-18:30"],
     }
-    zones = [
-        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=22.0, eco_target=17.0),
-    ]
-    await _setup_integration(
-        hass,
-        zones,
-        global_extra={
-            CONF_SCHEDULE_MODE: SCHEDULE_MODE_HOUSE,
+    setup_initial_states(hass, [], season_on=True, initial_temp=19.0)
+    hass.states.async_set("sensor.kitchen_temp", "19.0")
+    hass.states.async_set("number.kitchen_valve_position", "0")
+
+    global_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Global",
+        version=3,
+        unique_id="zonetherm_global_ws_apt",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
+            CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+            CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
+            CONF_DRY_RUN: True,
+        },
+    )
+    apt_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Home Apt",
+        version=3,
+        unique_id="zonetherm_apt_ws_apt",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
+            CONF_APARTMENT_ID: "home_apt",
+            CONF_APARTMENT_NAME: "Home Apt",
+            CONF_COMFORT_TARGET: 22.0,
+            CONF_ECO_TARGET: 17.0,
             CONF_WEEKLY_SCHEDULE: schedule,
         },
-        dry_run=True,
-        season_on=True,
-        mode="Eco",  # ignored when schedule_mode == "house"
-        initial_temp=19.0,
+        subentries_data=[
+            {
+                "subentry_type": SUBENTRY_TYPE_ROOM,
+                "title": "Kitchen",
+                "unique_id": "home_apt_kitchen",
+                "data": {
+                    CONF_ZONE_ID: "kitchen",
+                    CONF_ZONE_NAME: "Kitchen",
+                    CONF_APARTMENT_ID: "home_apt",
+                    CONF_TEMP_ENTITY: "sensor.kitchen_temp",
+                    CONF_PRIMARY_VALVE: "number.kitchen_valve_position",
+                    CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
+                    CONF_ROOM_SCHEDULE_MODE: ROOM_SCHEDULE_APARTMENT,
+                    CONF_HEATING_COEFFICIENT: 1.0,
+                },
+            }
+        ],
     )
+    for e in (global_entry, apt_entry):
+        e.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
 
     kv = hass.states.get("sensor.zonetherm_kitchen_virtual_valve")
     assert kv.attributes["active_mode"] == MODE_COMFORT
     assert float(kv.attributes["target_temp"]) == 22.0
     dry_run = hass.states.get("switch.zonetherm_dry_run")
-    assert dry_run.attributes["schedule_mode"] == SCHEDULE_MODE_HOUSE
     assert dry_run.attributes["house_mode"] == MODE_COMFORT
 
     # Advance to 06:30 -> half-hour boundary switches directly to Eco
@@ -4818,23 +4851,22 @@ async def test_weekly_schedule_apartment_and_room_levels(
     freezer: FrozenDateTimeFactory,
     service_recorder: ServiceRecorder,
 ) -> None:
-    """Test apartment-level shared schedule vs per-room schedules in the same house."""
+    """Test apartment-level shared schedule vs per-room overrides in the same house."""
     from custom_components.zonetherm.frontend import build_dashboard_layout
 
     # Monday 2026-11-30 08:00 Prague time
     freezer.move_to(datetime(2026, 11, 30, 8, 0, 0, tzinfo=PRAGUE_TZ))
-    setup_initial_states(hass, [], season_on=True, mode="Eco", initial_temp=19.0)
+    setup_initial_states(hass, [], season_on=True, initial_temp=19.0)
 
     global_entry = MockConfigEntry(
         domain=DOMAIN,
         title="Global Heating Setup",
+        version=3,
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
-            CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT,
             CONF_NIGHT_LOCK_ENABLED: False,
             CONF_AUTO_LEARN_ENABLED: False,
         },
@@ -4847,12 +4879,12 @@ async def test_weekly_schedule_apartment_and_room_levels(
     apt1_entry = MockConfigEntry(
         domain=DOMAIN,
         title="Apt A",
+        version=3,
         unique_id="zonetherm_apt_a",
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
             CONF_APARTMENT_ID: "apt_a",
             CONF_APARTMENT_NAME: "Apt A",
-            CONF_APARTMENT_SCHEDULE_MODE: APT_SCHEDULE_APARTMENT,
             CONF_WEEKLY_SCHEDULE: apt1_sched,
             CONF_COMFORT_TARGET: 21.5,
             CONF_ECO_TARGET: 17.5,
@@ -4867,6 +4899,7 @@ async def test_weekly_schedule_apartment_and_room_levels(
                     CONF_TEMP_ENTITY: "sensor.apt_a_living_temp",
                     CONF_PRIMARY_VALVE: "number.apt_a_living_valve",
                     CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
+                    CONF_ROOM_SCHEDULE_MODE: ROOM_SCHEDULE_APARTMENT,
                 },
                 "subentry_type": SUBENTRY_TYPE_ROOM,
                 "title": "Living",
@@ -4882,15 +4915,16 @@ async def test_weekly_schedule_apartment_and_room_levels(
     apt2_entry = MockConfigEntry(
         domain=DOMAIN,
         title="Apt B",
+        version=3,
         unique_id="zonetherm_apt_b",
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
             CONF_APARTMENT_ID: "apt_b",
             CONF_APARTMENT_NAME: "Apt B",
-            CONF_APARTMENT_SCHEDULE_MODE: APT_SCHEDULE_ROOM,
             CONF_COMFORT_TARGET: 21.0,
             CONF_ECO_TARGET: 17.0,
             CONF_NIGHT_LOCK_ENABLED: False,
+            CONF_WEEKLY_SCHEDULE: ALL_COMFORT_SCHEDULE,
         },
         subentries_data=[
             {
@@ -4901,6 +4935,7 @@ async def test_weekly_schedule_apartment_and_room_levels(
                     CONF_TEMP_ENTITY: "sensor.apt_b_kitchen_temp",
                     CONF_PRIMARY_VALVE: "number.apt_b_kitchen_valve",
                     CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_ROOM,
+                    CONF_ROOM_SCHEDULE_MODE: ROOM_SCHEDULE_ROOM,
                     CONF_COMFORT_TARGET: 22.0,
                     CONF_ECO_TARGET: 18.0,
                     CONF_WEEKLY_SCHEDULE: kitchen_sched,
@@ -4917,6 +4952,7 @@ async def test_weekly_schedule_apartment_and_room_levels(
                     CONF_TEMP_ENTITY: "sensor.apt_b_bedroom_temp",
                     CONF_PRIMARY_VALVE: "number.apt_b_bedroom_valve",
                     CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_ROOM,
+                    CONF_ROOM_SCHEDULE_MODE: ROOM_SCHEDULE_ROOM,
                     CONF_COMFORT_TARGET: 20.5,
                     CONF_ECO_TARGET: 16.5,
                     CONF_WEEKLY_SCHEDULE: bedroom_sched,
@@ -4952,60 +4988,143 @@ async def test_weekly_schedule_apartment_and_room_levels(
     assert hass.states.get("switch.zonetherm_dry_run").attributes["house_mode"] == "Mixed"
 
     layout = build_dashboard_layout(hass)
-    assert layout["schedule_mode"] == SCHEDULE_MODE_APARTMENT
+    assert "schedule_mode" not in layout
     byt_a_l = next(a for a in layout["apartments"] if a["name"] == "Apt A")
     byt_b_l = next(a for a in layout["apartments"] if a["name"] == "Apt B")
-    assert byt_a_l["apartment_schedule_mode"] == APT_SCHEDULE_APARTMENT
-    assert byt_a_l["rooms"][0]["card"]["room_schedule_mode"] == APT_SCHEDULE_APARTMENT
-    assert byt_b_l["apartment_schedule_mode"] == APT_SCHEDULE_ROOM
-    assert byt_b_l["rooms"][0]["card"]["room_schedule_mode"] == APT_SCHEDULE_ROOM
+    assert byt_a_l["rooms"][0]["card"]["room_schedule_mode"] == ROOM_SCHEDULE_APARTMENT
+    assert byt_b_l["rooms"][0]["card"]["room_schedule_mode"] == ROOM_SCHEDULE_ROOM
     assert byt_b_l["rooms"][0]["card"]["weekly_schedule"]["mon"] == ["07:30-08:30"]
 
 
-async def test_weekly_schedule_external_mode_per_room_entity(
+async def test_v2_to_v3_migration_and_mixed_room_schedule_override(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     service_recorder: ServiceRecorder,
 ) -> None:
-    """Test 'external' schedule mode unlocking per-room Home Assistant entities."""
-    freezer.move_to(datetime(2026, 11, 30, 12, 0, 0, tzinfo=PRAGUE_TZ))
-    hass.states.async_set("input_boolean.kitchen_sched", "on")
-    hass.states.async_set("input_boolean.bedroom_sched", "off")
-    zones = [
-        {
-            **make_zone("kitchen", "Kitchen", comfort_target=21.5, eco_target=17.0),
-            CONF_EXTERNAL_SCHEDULE_ENTITY: "input_boolean.kitchen_sched",
-        },
-        {
-            **make_zone("bedroom", "Bedroom", comfort_target=20.0, eco_target=16.0),
-            CONF_EXTERNAL_SCHEDULE_ENTITY: "input_boolean.bedroom_sched",
-        },
-    ]
-    await _setup_integration(
-        hass,
-        zones,
-        global_extra={CONF_SCHEDULE_MODE: SCHEDULE_MODE_EXTERNAL},
-        dry_run=True,
-        season_on=True,
-        mode="Eco",
-        initial_temp=19.0,
-    )
+    """Test v2->v3 migration (removes external fields) and per-room schedule override inside an apartment."""
+    # Monday 2026-11-30 08:00 Prague time
+    freezer.move_to(datetime(2026, 11, 30, 8, 0, 0, tzinfo=PRAGUE_TZ))
+    setup_initial_states(hass, [], season_on=True, initial_temp=19.0)
+    hass.states.async_set("sensor.mig_living_temp", "19.0")
+    hass.states.async_set("number.mig_living_valve", "0")
+    hass.states.async_set("sensor.mig_study_temp", "19.0")
+    hass.states.async_set("number.mig_study_valve", "0")
 
+    house_sched = {d: [] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
+    house_sched["mon"] = ["07:00-09:00"]
+    study_sched = {d: [] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
+    study_sched["mon"] = ["10:00-12:00"]
+
+    global_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Global Heating Setup",
+        version=2,
+        unique_id="zonetherm_mig_global",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
+            CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+            CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            "schedule_mode": "house",
+            "mode_entity": "input_select.legacy_mode",
+            CONF_WEEKLY_SCHEDULE: house_sched,
+            CONF_NIGHT_LOCK_ENABLED: False,
+            CONF_AUTO_LEARN_ENABLED: False,
+        },
+    )
+    apt_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Migrated Apt",
+        version=2,
+        unique_id="zonetherm_mig_apt",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
+            CONF_APARTMENT_ID: "mig_apt",
+            CONF_APARTMENT_NAME: "Migrated Apt",
+            "apartment_schedule_mode": "apartment",
+            CONF_COMFORT_TARGET: 21.5,
+            CONF_ECO_TARGET: 17.5,
+            CONF_NIGHT_LOCK_ENABLED: False,
+        },
+        subentries_data=[
+            {
+                "data": {
+                    CONF_ZONE_ID: "mig_living",
+                    CONF_ZONE_NAME: "Living",
+                    CONF_APARTMENT_ID: "mig_apt",
+                    CONF_TEMP_ENTITY: "sensor.mig_living_temp",
+                    CONF_PRIMARY_VALVE: "number.mig_living_valve",
+                    CONF_TEMP_CONTROL_MODE: "custom",
+                    "external_schedule_entity": "input_boolean.legacy_ext",
+                    "comfort_temp_entity": "input_number.legacy_comfort",
+                    "eco_temp_entity": "input_number.legacy_eco",
+                    CONF_COMFORT_TARGET: 22.0,
+                    CONF_ECO_TARGET: 18.0,
+                },
+                "subentry_type": SUBENTRY_TYPE_ROOM,
+                "title": "Living",
+                "unique_id": "mig_living",
+            },
+            {
+                "data": {
+                    CONF_ZONE_ID: "mig_study",
+                    CONF_ZONE_NAME: "Study",
+                    CONF_APARTMENT_ID: "mig_apt",
+                    CONF_TEMP_ENTITY: "sensor.mig_study_temp",
+                    CONF_PRIMARY_VALVE: "number.mig_study_valve",
+                    CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
+                    CONF_ROOM_SCHEDULE_MODE: ROOM_SCHEDULE_ROOM,
+                    CONF_WEEKLY_SCHEDULE: study_sched,
+                },
+                "subentry_type": SUBENTRY_TYPE_ROOM,
+                "title": "Study",
+                "unique_id": "mig_study",
+            },
+        ],
+    )
+    apt_entry.add_to_hass(hass)
+    global_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(global_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert global_entry.version == 3
+    assert "schedule_mode" not in global_entry.data
+    assert "mode_entity" not in global_entry.data
+    assert CONF_WEEKLY_SCHEDULE not in global_entry.data
+
+    assert apt_entry.version == 3
+    assert "apartment_schedule_mode" not in apt_entry.data
+    assert apt_entry.data[CONF_WEEKLY_SCHEDULE]["mon"] == ["07:00-09:00"]
+
+    living_sub = next(
+        s for s in apt_entry.subentries.values() if s.data[CONF_ZONE_ID] == "mig_living"
+    )
+    assert living_sub.data[CONF_TEMP_CONTROL_MODE] == TEMP_CONTROL_ROOM
+    assert living_sub.data[CONF_ROOM_SCHEDULE_MODE] == ROOM_SCHEDULE_APARTMENT
+    assert "external_schedule_entity" not in living_sub.data
+    assert "comfort_temp_entity" not in living_sub.data
+    assert "eco_temp_entity" not in living_sub.data
+
+    # At 08:00 Monday: Living follows apt schedule (07:00-09:00 Comfort), Study overrides (10:00-12:00 -> Eco)
     assert (
-        hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["active_mode"]
+        hass.states.get("sensor.zonetherm_mig_living_virtual_valve").attributes["active_mode"]
         == MODE_COMFORT
     )
     assert (
-        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["active_mode"]
+        hass.states.get("sensor.zonetherm_mig_study_virtual_valve").attributes["active_mode"]
         == MODE_ECO
     )
 
-    # Toggling kitchen's external schedule entity off switches Kitchen to Eco immediately
-    hass.states.async_set("input_boolean.kitchen_sched", "off")
+    # At 10:30 Monday: Living is Eco, Study is Comfort
+    freezer.move_to(datetime(2026, 11, 30, 10, 30, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert (
-        hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["active_mode"]
+        hass.states.get("sensor.zonetherm_mig_living_virtual_valve").attributes["active_mode"]
         == MODE_ECO
+    )
+    assert (
+        hass.states.get("sensor.zonetherm_mig_study_virtual_valve").attributes["active_mode"]
+        == MODE_COMFORT
     )
 
 
@@ -5014,23 +5133,61 @@ async def test_weekly_schedule_service_websocket_and_config_flow_validation(
     freezer: FrozenDateTimeFactory,
     service_recorder: ServiceRecorder,
 ) -> None:
-    """Test set_weekly_schedule service, WS API, and invalid_schedule_format validation."""
+    """Test set_weekly_schedule service (apartment & room), house rejection, WS API, and format validation."""
+    import voluptuous as vol
+
     freezer.move_to(datetime(2026, 11, 30, 10, 15, 0, tzinfo=PRAGUE_TZ))
-    zones = [
-        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=21.5, eco_target=17.0),
-    ]
     empty_sched = {d: [] for d in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
-    entry = await _setup_integration(
-        hass,
-        zones,
-        global_extra={
-            CONF_SCHEDULE_MODE: SCHEDULE_MODE_HOUSE,
+    setup_initial_states(hass, [], season_on=True, initial_temp=19.0)
+    hass.states.async_set("sensor.kitchen_temp", "19.0")
+    hass.states.async_set("number.kitchen_valve_position", "0")
+
+    global_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Global",
+        version=3,
+        unique_id="zonetherm_ws_svc_global",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
+            CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+            CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            CONF_DRY_RUN: True,
+        },
+    )
+    apt_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Apt Svc",
+        version=3,
+        unique_id="zonetherm_ws_svc_apt",
+        data={
+            CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
+            CONF_APARTMENT_ID: "apt_svc",
+            CONF_APARTMENT_NAME: "Apt Svc",
+            CONF_COMFORT_TARGET: 21.5,
+            CONF_ECO_TARGET: 17.0,
             CONF_WEEKLY_SCHEDULE: empty_sched,
         },
-        dry_run=True,
-        season_on=True,
-        initial_temp=19.0,
+        subentries_data=[
+            {
+                "subentry_type": SUBENTRY_TYPE_ROOM,
+                "title": "Kitchen",
+                "unique_id": "apt_svc_kitchen",
+                "data": {
+                    CONF_ZONE_ID: "kitchen",
+                    CONF_ZONE_NAME: "Kitchen",
+                    CONF_APARTMENT_ID: "apt_svc",
+                    CONF_TEMP_ENTITY: "sensor.kitchen_temp",
+                    CONF_PRIMARY_VALVE: "number.kitchen_valve_position",
+                    CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
+                    CONF_ROOM_SCHEDULE_MODE: ROOM_SCHEDULE_APARTMENT,
+                },
+            }
+        ],
     )
+    for e in (global_entry, apt_entry):
+        e.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
 
     # Initially 10:15 Monday is Eco
     assert (
@@ -5038,12 +5195,25 @@ async def test_weekly_schedule_service_websocket_and_config_flow_validation(
         == MODE_ECO
     )
 
-    # Calling zonetherm.set_weekly_schedule flips 10:00-11:00 to Comfort and saves persistently
+    # 'house' scope is no longer supported
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_SET_WEEKLY_SCHEDULE,
+            {
+                "scope": "house",
+                "schedule": {**empty_sched, "mon": ["10:00-11:00"]},
+            },
+            blocking=True,
+        )
+
+    # Calling zonetherm.set_weekly_schedule on apartment flips 10:00-11:00 to Comfort and persists
     await hass.services.async_call(
         DOMAIN,
         SERVICE_SET_WEEKLY_SCHEDULE,
         {
-            "scope": "house",
+            "scope": "apartment",
+            "apartment_id": "apt_svc",
             "schedule": {**empty_sched, "mon": ["10:00-11:00"]},
         },
         blocking=True,
@@ -5053,33 +5223,27 @@ async def test_weekly_schedule_service_websocket_and_config_flow_validation(
         hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["active_mode"]
         == MODE_COMFORT
     )
-    assert entry.data[CONF_WEEKLY_SCHEDULE]["mon"] == ["10:00-11:00"]
+    assert apt_entry.data[CONF_WEEKLY_SCHEDULE]["mon"] == ["10:00-11:00"]
 
     from homeassistant.components.websocket_api import DOMAIN as WS_DOMAIN
 
     assert "zonetherm/set_weekly_schedule" in hass.data[WS_DOMAIN]
 
-    # Validate invalid_schedule_format in OptionsFlow for global_details
-    opt = await hass.config_entries.options.async_init(entry.entry_id)
-    assert opt["step_id"] == "global_settings"
+    # Validate invalid_schedule_format in OptionsFlow for edit_apartment_schedule
+    opt = await hass.config_entries.options.async_init(apt_entry.entry_id)
+    assert opt["step_id"] == "edit_apartment"
     opt = await hass.config_entries.options.async_configure(
         opt["flow_id"],
         {
-            SECTION_SYSTEM_ENTITIES: {CONF_BOILER_ENTITY: TEST_BOILER_ENTITY},
-            SECTION_HEATING_SEASON: {
-                CONF_SEASON_MODE: SEASON_MODE_EXTERNAL,
-                CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            SECTION_APARTMENT_GENERAL: {
+                CONF_APARTMENT_NAME: "Apt Svc",
+                CONF_COMFORT_TARGET: 21.5,
+                CONF_ECO_TARGET: 17.0,
             },
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_HOUSE},
-            SECTION_WEATHER_OUTDOOR: {},
-            SECTION_REGULATION_CYCLE: {},
-            SECTION_THERMAL_MODEL: {},
-            SECTION_VENTILATION_DEFAULTS: {},
-            SECTION_HARDWARE_PROTECTION: {},
-            SECTION_ANTI_SEIZE_FREEZE: {},
+            SECTION_APARTMENT_SCHEDULE: {},
         },
     )
-    assert opt["step_id"] == "global_details"
+    assert opt["step_id"] == "edit_apartment_schedule"
     bad = await hass.config_entries.options.async_configure(
         opt["flow_id"],
         {
@@ -5288,7 +5452,6 @@ async def test_notifications_apartment_scope_live_warnings_and_critical_antifree
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_MIN_TOTAL_VALVE_OPEN: 0,
             CONF_ANTI_FREEZE_ENABLED: True,
             CONF_ANTI_FREEZE_TEMP: 7.0,
@@ -5307,6 +5470,7 @@ async def test_notifications_apartment_scope_live_warnings_and_critical_antifree
             CONF_COMFORT_TARGET: 21.0,
             CONF_ECO_TARGET: 17.0,
             CONF_NIGHT_LOCK_ENABLED: False,
+            CONF_WEEKLY_SCHEDULE: ALL_COMFORT_SCHEDULE,
         },
         subentries_data=[
             {
@@ -5336,6 +5500,7 @@ async def test_notifications_apartment_scope_live_warnings_and_critical_antifree
             CONF_COMFORT_TARGET: 21.0,
             CONF_ECO_TARGET: 17.0,
             CONF_NIGHT_LOCK_ENABLED: False,
+            CONF_WEEKLY_SCHEDULE: ALL_COMFORT_SCHEDULE,
         },
         subentries_data=[
             {
@@ -5451,11 +5616,11 @@ async def test_notifications_apartment_scope_live_warnings_and_critical_antifree
     assert crit[0]["data"]["channel"] == "ZoneTherm Critical"
 
 
-async def test_dry_run_setup_builtin_season_and_conditional_global_details(
+async def test_dry_run_setup_builtin_season_and_direct_apartments(
     hass: HomeAssistant,
     service_recorder: ServiceRecorder,
 ) -> None:
-    """Test CONF_DRY_RUN in setup, built-in heating season switch, and conditional Step 2."""
+    """Test CONF_DRY_RUN in setup, built-in heating season switch, and direct apartment step."""
     from custom_components.zonetherm.const import ENTITY_HEATING_SEASON
 
     hass.states.async_set(TEST_BOILER_ENTITY, "off")
@@ -5463,61 +5628,26 @@ async def test_dry_run_setup_builtin_season_and_conditional_global_details(
     hass.states.async_set("climate.trv_room", "heat", {"temperature": 21.0})
     hass.services.async_register("notify", "mobile_app_phone_one", lambda call: None)
 
-    # 1. Step 1 places heartbeat, season_entity, anti_freeze_temp directly under their sections;
-    # schedule_mode=external triggers global_details ONLY for mode_entity
+    # 1. Step 1 places heartbeat, season_entity, anti_freeze_temp directly under their sections
+    # and skips removed schedule_config / global_details straight to apartments
     flow = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
     top_schema = flow["data_schema"].schema
     assert len(top_schema[SECTION_NOTIFICATIONS].schema.schema) == 0
+    assert "schedule_config" not in top_schema
     assert CONF_BOILER_HEARTBEAT_MINUTES in top_schema[SECTION_SYSTEM_ENTITIES].schema.schema
     assert CONF_SEASON_ENTITY in top_schema[SECTION_HEATING_SEASON].schema.schema
     assert CONF_ANTI_FREEZE_TEMP in top_schema[SECTION_ANTI_SEIZE_FREEZE].schema.schema
 
-    step2 = await hass.config_entries.flow.async_configure(
-        flow["flow_id"],
-        {
-            SECTION_SYSTEM_ENTITIES: {
-                CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-                CONF_BOILER_RELAY_MODE: BOILER_RELAY_FAILSAFE,
-                CONF_BOILER_HEARTBEAT_MINUTES: 7,
-                CONF_DRY_RUN: False,
-            },
-            SECTION_HEATING_SEASON: {
-                CONF_SEASON_MODE: SEASON_MODE_EXTERNAL,
-                CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
-            },
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_EXTERNAL},
-            SECTION_WEATHER_OUTDOOR: {},
-            SECTION_REGULATION_CYCLE: {},
-            SECTION_THERMAL_MODEL: {},
-            SECTION_VENTILATION_DEFAULTS: {},
-            SECTION_HARDWARE_PROTECTION: {},
-            SECTION_ANTI_SEIZE_FREEZE: {
-                CONF_ANTI_FREEZE_ENABLED: True,
-                CONF_ANTI_FREEZE_TEMP: 6.5,
-            },
-        },
-    )
-    assert step2["type"] is FlowResultType.FORM
-    assert step2["step_id"] == "global_details"
-    step2_keys = set(step2["data_schema"].schema)
-    assert step2_keys == {CONF_MODE_ENTITY}
-
-    # Abort and verify schedule_mode=apartment skips global_details even with anti_freeze_enabled=True
-    hass.config_entries.flow.async_abort(step2["flow_id"])
-    flow2 = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
     apt_step = await hass.config_entries.flow.async_configure(
-        flow2["flow_id"],
+        flow["flow_id"],
         {
             SECTION_SYSTEM_ENTITIES: {
                 CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
                 CONF_DRY_RUN: False,
             },
             SECTION_HEATING_SEASON: {CONF_SEASON_MODE: SEASON_MODE_BUILTIN},
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT},
             SECTION_WEATHER_OUTDOOR: {},
             SECTION_REGULATION_CYCLE: {},
             SECTION_THERMAL_MODEL: {},
@@ -5534,7 +5664,7 @@ async def test_dry_run_setup_builtin_season_and_conditional_global_details(
             },
         },
     )
-    # Schedule mode is apartment -> skips global_details straight to apartments
+    assert apt_step["type"] is FlowResultType.FORM
     assert apt_step["step_id"] == "apartments"
     done = await hass.config_entries.flow.async_configure(
         apt_step["flow_id"],
@@ -5603,7 +5733,6 @@ async def test_dry_run_setup_builtin_season_and_conditional_global_details(
         {
             SECTION_SYSTEM_ENTITIES: {CONF_BOILER_ENTITY: TEST_BOILER_ENTITY},
             SECTION_HEATING_SEASON: {CONF_SEASON_MODE: SEASON_MODE_BUILTIN},
-            SECTION_SCHEDULE_CONFIG: {CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT},
             SECTION_WEATHER_OUTDOOR: {},
             SECTION_REGULATION_CYCLE: {},
             SECTION_THERMAL_MODEL: {},
@@ -6184,7 +6313,6 @@ async def test_half_hour_night_boundary_does_not_double_trigger(
         data={
             CONF_ENTRY_TYPE: ENTRY_TYPE_GLOBAL,
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_SCHEDULE_MODE: SCHEDULE_MODE_APARTMENT,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
         },
@@ -6197,7 +6325,6 @@ async def test_half_hour_night_boundary_does_not_double_trigger(
             CONF_ENTRY_TYPE: ENTRY_TYPE_APARTMENT,
             CONF_APARTMENT_ID: "apt_k",
             CONF_APARTMENT_NAME: "Kadlecovi",
-            CONF_APARTMENT_SCHEDULE_MODE: APT_SCHEDULE_APARTMENT,
             CONF_COMFORT_TARGET: 22.0,
             CONF_ECO_TARGET: 20.0,
             CONF_NIGHT_START: "21:30",
@@ -6297,11 +6424,11 @@ async def test_daytime_trv_cycle_reconciliation_and_tolerance(
     freezer.move_to(datetime(2026, 11, 30, 12, 0, 0, tzinfo=PRAGUE_TZ))
     zones = [
         {
-            **make_zone("living", "Living", coefficient=1.0),
+            **make_zone("living", "Living", coefficient=1.0, weekly_schedule=ALL_COMFORT_SCHEDULE),
             CONF_VENTILATION_MODE: VENTILATION_MODE_WINDOW_SENSOR,
         },
         {
-            **make_zone("bedroom", "Bedroom", coefficient=1.0),
+            **make_zone("bedroom", "Bedroom", coefficient=1.0, weekly_schedule=ALL_COMFORT_SCHEDULE),
             CONF_VENTILATION_MODE: VENTILATION_MODE_WINDOW_SENSOR,
         },
     ]
@@ -6313,7 +6440,6 @@ async def test_daytime_trv_cycle_reconciliation_and_tolerance(
         unique_id=DOMAIN,
         data={
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
             CONF_ROOMS_THRESHOLD: 1,
@@ -6715,7 +6841,6 @@ async def test_night_lock_skipped_on_holiday_and_synced_on_sensor(
         unique_id=DOMAIN,
         data={
             CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
-            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
             CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
             CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
         },
@@ -6903,7 +7028,7 @@ async def test_flow_safeguard_preserves_desired_and_respects_night_lock(
     freezer.move_to(datetime(2026, 11, 29, 12, 0, 0, tzinfo=PRAGUE_TZ))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_COMFORT)
+    await async_set_zone_mode(hass, coord, MODE_COMFORT)
     hass.states.async_set("sensor.locked_a_temp", "19.0")
     hass.states.async_set("sensor.locked_b_temp", "21.0")
     hass.states.async_set("sensor.day_room_temp", "21.0")
@@ -6918,7 +7043,7 @@ async def test_flow_safeguard_preserves_desired_and_respects_night_lock(
 
     # 3. Night lock priority: at 21:00 (locked_a/b locked around 40% each = 80%, day_room unlocked at 15%)
     # Make day_room warmer (19.0 Eco -> day_room 20.5) while locked_a is colder (19.5) and day_room triggers boost/heat
-    hass.states.async_set(TEST_MODE_ENTITY, MODE_ECO)
+    await async_set_zone_mode(hass, coord, MODE_ECO)
     hass.states.async_set("sensor.locked_a_temp", "20.9")
     hass.states.async_set("sensor.locked_b_temp", "20.9")
     hass.states.async_set("sensor.day_room_temp", "17.5")

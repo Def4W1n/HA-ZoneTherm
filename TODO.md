@@ -49,8 +49,8 @@
   - [ ] Vyřešit chování a ladění `full_open_demand` v praxi: aktuálně omezuje jen výpočet `virtual_valve` (`scale = max(h_max, full_open_demand)`, výchozí `0,5`), přičemž fyzickou/simulovanou polohu může během chodu kotle stále držet vysoko předchozí zámek cyklu (hlavice otevřená na `80–95 %` z počátku cyklu se za chodu nepřivírá dolů) nebo `flow_safeguard` (`min_total_valve_open = 100 %`). Zvážit, zda se má strop počítat z čistého teplotního rozdílu (místo `deficit * coeff`), jak nastavit výchozí škálu a zda má při dotápění umožnit plynulejší přivření či jinou distribuci průtoku.
 - [ ] **Rozšíření kalendáře v UI:**
   - [ ] Možnost kopírovat rozvrh mezi byty/místnostmi (nejen mezi dny v rámci jednoho rozvrhu)
-- [ ] **Zjednodušení úrovní týdenního kalendáře (`Dům / Byt / Místnost`):**
-  - [ ] Odstranit matoucí dvoustupňové nastavování pro jednobytové domy (kde `Byt` bez rozkliknutí místností duplikuje `Dům`) — buď přidat přímou globální volbu pro místnosti, nebo sjednotit logiku podle teplot: byt/dům má výchozí kalendář a každá místnost si jen vybere *Podle bytu / Podle místnosti / Vlastní entita z HA*
+- [x] **Zjednodušení úrovní týdenního kalendáře (`Byt / Místnost`):**
+  - [x] Odstraněna úroveň domu (`house`), globální nastavení rozvrhu i externí automatizační entity (`mode_entity`, `external_schedule_entity`, `comfort/eco_temp_entity`, `custom`); byt je nejvyšší jednotkou rozvrhu i teplot a každá místnost si nezávisle volí *Podle bytu / Podle místnosti* (s migrací `v2 → v3`)
 - [ ] **Zpřehlednit ukazatel `Comfort / Eco` v UI podle bytů a místností:**
   - [ ] Nahradit/doplnit jediný celodomovní ukazatel `Comfort / Eco / Rozvrh` na hlavičce tak, aby bylo na kartě vidět, v jakém režimu je každý byt i případné odchylky jednotlivých místností (včetně Dovolené)
 - [ ] **Rozšířené statistiky chodu:**

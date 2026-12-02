@@ -19,8 +19,10 @@ from .const import (
     CONF_APARTMENT_ID,
     CONF_APARTMENTS,
     CONF_ENTRY_TYPE,
+    CONF_ROOM_SCHEDULE_MODE,
     CONF_SEASON_MODE,
     CONF_TEMP_CONTROL_MODE,
+    CONF_WEEKLY_SCHEDULE,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
     CONF_ZONES,
@@ -37,12 +39,15 @@ from .const import (
     NOTIF_CAT_LIVE_HEATING,
     NOTIF_CAT_WARNINGS,
     PLATFORMS,
+    ROOM_SCHEDULE_APARTMENT,
+    ROOM_SCHEDULE_ROOM,
     SEASON_MODE_BUILTIN,
     SERVICE_BOOST_ZONE,
     SERVICE_SET_HOLIDAY,
     SERVICE_SET_WEEKLY_SCHEDULE,
     SERVICE_TEST_NOTIFICATION,
     SUBENTRY_TYPE_ROOM,
+    TEMP_CONTROL_APARTMENT,
     TEMP_CONTROL_ROOM,
 )
 from .coordinator import ZoneThermCoordinator, get_entry_zones
@@ -94,8 +99,8 @@ SET_HOLIDAY_SCHEMA = vol.Schema(
 )
 SET_WEEKLY_SCHEDULE_SCHEMA = vol.Schema(
     {
-        vol.Optional("scope", default="house"): vol.In(
-            ["house", "apartment", "room", "zone"]
+        vol.Optional("scope", default="apartment"): vol.In(
+            ["apartment", "room", "zone"]
         ),
         vol.Optional("apartment_id"): cv.string,
         vol.Optional("zone_id"): cv.string,
@@ -343,7 +348,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
             if coordinator is None:
                 return
-            scope = str(call.data.get("scope", "house"))
+            scope = str(call.data.get("scope", "apartment"))
             target_id = call.data.get("zone_id") or call.data.get("apartment_id")
             if scope == "apartment" and not target_id:
                 raise vol.Invalid("apartment_id is required for apartment scope")
@@ -393,7 +398,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_migrate_entry(
     hass: HomeAssistant, config_entry: ZoneThermConfigEntry
 ) -> bool:
-    """Migrate v1 entries (options.zones) to v2 room subentries."""
+    """Migrate v1->v2 (subentries) and v2->v3 (apartment-first schedules, no externals)."""
     if config_entry.version == 1:
         legacy_zones = list(config_entry.options.get(CONF_ZONES, []))
         existing_subentry_ids = {
@@ -419,6 +424,71 @@ async def async_migrate_entry(
         new_options.pop(CONF_ZONES, None)
         hass.config_entries.async_update_entry(
             config_entry, options=new_options, version=2
+        )
+
+    if config_entry.version == 2:
+        entry_type = config_entry.data.get(CONF_ENTRY_TYPE, ENTRY_TYPE_GLOBAL)
+        new_data = dict(config_entry.data)
+        if entry_type == ENTRY_TYPE_GLOBAL:
+            house_sched = (
+                new_data[CONF_WEEKLY_SCHEDULE]
+                if new_data.get("schedule_mode") == "house"
+                and CONF_WEEKLY_SCHEDULE in new_data
+                else None
+            )
+            if house_sched is not None:
+                for other in hass.config_entries.async_entries(DOMAIN):
+                    if (
+                        other.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_APARTMENT
+                        and CONF_WEEKLY_SCHEDULE not in other.data
+                    ):
+                        other_data = dict(other.data)
+                        other_data[CONF_WEEKLY_SCHEDULE] = house_sched
+                        hass.config_entries.async_update_entry(other, data=other_data)
+            apt_sched_was_room = False
+            new_data.pop("schedule_mode", None)
+            new_data.pop("mode_entity", None)
+            new_data.pop(CONF_WEEKLY_SCHEDULE, None)
+        elif entry_type == ENTRY_TYPE_APARTMENT:
+            house_sched = None
+            apt_sched_was_room = new_data.pop("apartment_schedule_mode", None) == "room"
+        else:
+            house_sched = None
+            apt_sched_was_room = False
+
+        for sub in list(config_entry.subentries.values()):
+            if sub.subentry_type != SUBENTRY_TYPE_ROOM:
+                continue
+            sub_data = dict(sub.data)
+            has_apt = entry_type == ENTRY_TYPE_APARTMENT or bool(
+                sub_data.get(CONF_APARTMENT_ID)
+            )
+            old_tcm = sub_data.get(CONF_TEMP_CONTROL_MODE)
+            if old_tcm == "custom" or (old_tcm is None and not has_apt):
+                sub_data[CONF_TEMP_CONTROL_MODE] = TEMP_CONTROL_ROOM
+            elif old_tcm is None:
+                sub_data[CONF_TEMP_CONTROL_MODE] = TEMP_CONTROL_APARTMENT
+            if CONF_ROOM_SCHEDULE_MODE not in sub_data:
+                sub_data[CONF_ROOM_SCHEDULE_MODE] = (
+                    ROOM_SCHEDULE_ROOM
+                    if (not has_apt or apt_sched_was_room)
+                    else ROOM_SCHEDULE_APARTMENT
+                )
+            if (
+                house_sched is not None
+                and entry_type == ENTRY_TYPE_GLOBAL
+                and CONF_WEEKLY_SCHEDULE not in sub_data
+            ):
+                sub_data[CONF_WEEKLY_SCHEDULE] = house_sched
+            sub_data.pop("external_schedule_entity", None)
+            sub_data.pop("comfort_temp_entity", None)
+            sub_data.pop("eco_temp_entity", None)
+            hass.config_entries.async_update_subentry(
+                config_entry, sub, data=sub_data
+            )
+
+        hass.config_entries.async_update_entry(
+            config_entry, data=new_data, version=3
         )
 
     return True
@@ -481,7 +551,13 @@ def _cleanup_stale_registry_entries(
                 f"{entry.entry_id}_{zone_id}_holiday",
             }
         )
-        if zone.get(CONF_TEMP_CONTROL_MODE) == TEMP_CONTROL_ROOM:
+        if (
+            zone.get(CONF_TEMP_CONTROL_MODE) == TEMP_CONTROL_ROOM
+            or (
+                not zone.get(CONF_APARTMENT_ID)
+                and zone.get(CONF_TEMP_CONTROL_MODE) != TEMP_CONTROL_APARTMENT
+            )
+        ):
             valid_unique_ids.update(
                 {
                     f"{entry.entry_id}_{zone_id}_comfort_temp",

@@ -19,7 +19,6 @@ ENTRY_TYPE_GLOBAL = "global"
 ENTRY_TYPE_APARTMENT = "apartment"
 
 CONF_BOILER_ENTITY = "boiler_entity"
-CONF_MODE_ENTITY = "mode_entity"
 CONF_SEASON_MODE = "season_mode"
 CONF_SEASON_ENTITY = "season_entity"
 CONF_DRY_RUN = "dry_run"
@@ -57,7 +56,6 @@ DEFAULT_BOILER_RELAY_MODE = BOILER_RELAY_STANDARD
 
 SECTION_SYSTEM_ENTITIES = "system_entities"
 SECTION_HEATING_SEASON = "heating_season"
-SECTION_SCHEDULE_CONFIG = "schedule_config"
 SECTION_BOILER_CONTROL = "boiler_control"
 SECTION_WEATHER_OUTDOOR = "weather_outdoor"
 SECTION_REGULATION_CYCLE = "regulation_cycle"
@@ -75,17 +73,11 @@ SECTION_VENTILATION_UI = "ventilation_ui"
 SECTION_WEEKLY_SCHEDULE = "weekly_schedule"
 
 # Weekly Comfort/Eco scheduler configuration keys & modes
-CONF_SCHEDULE_MODE = "schedule_mode"
-CONF_APARTMENT_SCHEDULE_MODE = "apartment_schedule_mode"
+CONF_ROOM_SCHEDULE_MODE = "room_schedule_mode"
 CONF_WEEKLY_SCHEDULE = "weekly_schedule"
-CONF_EXTERNAL_SCHEDULE_ENTITY = "external_schedule_entity"
 
-SCHEDULE_MODE_HOUSE = "house"
-SCHEDULE_MODE_APARTMENT = "apartment"
-SCHEDULE_MODE_EXTERNAL = "external"
-
-APT_SCHEDULE_APARTMENT = "apartment"
-APT_SCHEDULE_ROOM = "room"
+ROOM_SCHEDULE_APARTMENT = "apartment"
+ROOM_SCHEDULE_ROOM = "room"
 
 # Options & subentry keys
 CONF_APARTMENTS = "apartments"
@@ -98,9 +90,7 @@ CONF_ZONE_NAME = "zone_name"
 CONF_ICON = "icon"
 CONF_TEMP_CONTROL_MODE = "temp_control_mode"
 CONF_TEMP_ENTITY = "temp_entity"
-CONF_COMFORT_TEMP_ENTITY = "comfort_temp_entity"
 CONF_COMFORT_TARGET = "comfort_target"
-CONF_ECO_TEMP_ENTITY = "eco_temp_entity"
 CONF_ECO_TARGET = "eco_target"
 CONF_PRIMARY_VALVE = "primary_valve"
 CONF_SECONDARY_VALVE = "secondary_valve"
@@ -175,7 +165,6 @@ DEFAULT_VENTILATION_MODE = VENTILATION_MODE_TEMP_DROP
 # Room temperature control modes
 TEMP_CONTROL_APARTMENT = "apartment"
 TEMP_CONTROL_ROOM = "room"
-TEMP_CONTROL_CUSTOM = "custom"
 
 # Zone defaults & bounds
 DEFAULT_COMFORT_TARGET = 21.0

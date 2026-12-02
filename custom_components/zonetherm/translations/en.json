@@ -31,15 +31,6 @@
               "season_entity": "Select only if you chose External Home Assistant switch / automation above."
             }
           },
-          "schedule_config": {
-            "name": "Comfort/Eco Weekly Schedule Level",
-            "data": {
-              "schedule_mode": "Weekly Comfort/Eco Schedule Level"
-            },
-            "data_description": {
-              "schedule_mode": "House = set one shared schedule on the next step; Apartment = set schedules per apartment or room; External = pick your own mode selector / manage per room via Home Assistant entities."
-            }
-          },
           "weather_outdoor": {
             "name": "Weather & Outdoor Temperature",
             "data": {
@@ -143,40 +134,6 @@
           }
         }
       },
-      "global_details": {
-        "title": "Schedule & Mode Configuration",
-        "description": "Configure the weekly schedule or external heating mode entity for the selected schedule level.",
-        "data": {
-          "mode_entity": "Heating Mode Selector"
-        },
-        "data_description": {
-          "mode_entity": "Optional input_select entity switching between Comfort and Eco modes."
-        },
-        "sections": {
-          "weekly_schedule": {
-            "name": "House Weekly Comfort/Eco Schedule (30-min intervals)",
-            "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
-            "data": {
-              "mon": "Monday (Comfort times)",
-              "tue": "Tuesday (Comfort times)",
-              "wed": "Wednesday (Comfort times)",
-              "thu": "Thursday (Comfort times)",
-              "fri": "Friday (Comfort times)",
-              "sat": "Saturday (Comfort times)",
-              "sun": "Sunday (Comfort times)"
-            },
-            "data_description": {
-              "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
-              "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
-              "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
-              "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
-              "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
-              "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
-              "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
-            }
-          }
-        }
-      },
       "apartments": {
         "title": "Apartments / Containers",
         "description": "Create apartment containers here (or leave Apartment Name blank to finish and add apartments later). Added so far: {apartments}",
@@ -206,13 +163,11 @@
             "name": "Overnight Schedule",
             "data": {
               "night_start": "Night Lock Start Time",
-              "night_end": "Night Lock End Time",
-              "apartment_schedule_mode": "Apartment Comfort/Eco Schedule"
+              "night_end": "Night Lock End Time"
             },
             "data_description": {
               "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
-              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
-              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule (configured on the next step) or each room has its own schedule."
+              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes."
             }
           }
         }
@@ -268,13 +223,11 @@
             "name": "Overnight Schedule",
             "data": {
               "night_start": "Night Lock Start Time",
-              "night_end": "Night Lock End Time",
-              "apartment_schedule_mode": "Apartment Comfort/Eco Schedule"
+              "night_end": "Night Lock End Time"
             },
             "data_description": {
               "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
-              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
-              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule (configured on the next step) or each room has its own schedule."
+              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes."
             }
           }
         }
@@ -345,7 +298,7 @@
               "secondary_valve": "Secondary TRV Valve (Optional)",
               "battery_entity_2": "Secondary TRV Battery (Optional)",
               "temp_control_mode": "Temperature Control Mode",
-              "external_schedule_entity": "External Comfort/Eco Schedule Entity (Optional)"
+              "room_schedule_mode": "Weekly Comfort/Eco Schedule"
             },
             "data_description": {
               "zone_name": "Pick a preset room name or type your own custom name.",
@@ -356,8 +309,8 @@
               "battery_entity": "Optional battery sensor for the primary TRV valve (auto-detected if left blank).",
               "secondary_valve": "Optional second radiator valve position entity for dual-radiator rooms.",
               "battery_entity_2": "Optional battery sensor for the second TRV valve (auto-detected if left blank).",
-              "temp_control_mode": "Choose target temperature source: By Apartment (shared), By Room (ZoneTherm room entities), or External (custom HA helpers/automations).",
-              "external_schedule_entity": "Unlocked in External mode: Home Assistant schedule, calendar, input_boolean, switch, or input_select entity (on/Comfort = Comfort, otherwise Eco)."
+              "temp_control_mode": "Choose target temperature source: By Apartment (shared apartment temperatures), or By Room (dedicated Comfort/Eco targets for this room).",
+              "room_schedule_mode": "Choose whether this room follows its apartment weekly schedule or uses its own separate room schedule."
             }
           },
           "thermal_night": {
@@ -422,22 +375,6 @@
           "comfort_target": "Initial Comfort target temperature for this room.",
           "eco_target": "Initial Eco / Away target temperature for this room."
         }
-      },
-      "wizard_custom_temps": {
-        "title": "Custom Target Temperatures",
-        "description": "Link external input_number helpers for custom automations, or specify fixed fallback values.",
-        "data": {
-          "comfort_temp_entity": "Comfort Target Entity (Optional)",
-          "comfort_target": "Comfort Target Temperature",
-          "eco_temp_entity": "Eco Target Entity (Optional)",
-          "eco_target": "Eco Target Temperature"
-        },
-        "data_description": {
-          "comfort_temp_entity": "Optional input_number or number entity providing the Comfort setpoint.",
-          "comfort_target": "Target temperature entity (input_number) or fixed value for Comfort mode.",
-          "eco_temp_entity": "Optional input_number or number entity providing the Eco setpoint.",
-          "eco_target": "Target temperature entity (input_number) or fixed value for Eco / Away mode."
-        }
       }
     },
     "error": {
@@ -469,8 +406,7 @@
     "temp_control_mode": {
       "options": {
         "apartment": "By Apartment",
-        "room": "By Room",
-        "custom": "External (custom HA entities)"
+        "room": "By Room"
       }
     },
     "ventilation_mode": {
@@ -486,29 +422,22 @@
         "failsafe": "Failsafe / Watchdog Relay (periodic keep-alive signal)"
       }
     },
-    "schedule_mode": {
-      "options": {
-        "house": "House (one shared weekly schedule)",
-        "apartment": "Apartment (per apartment or per room)",
-        "external": "Manage myself (external HA entities per room)"
-      }
-    },
     "season_mode": {
       "options": {
         "builtin": "ZoneTherm built-in switch (switch.zonetherm_heating_season)",
         "external": "My own Home Assistant switch / automation (input_boolean)"
       }
     },
-    "apartment_schedule_mode": {
-      "options": {
-        "apartment": "One shared schedule for this apartment",
-        "room": "Separate schedule for each room"
-      }
-    },
     "notif_scope": {
       "options": {
         "house": "Shared rules for the whole house",
         "apartment": "Per-apartment notification rules"
+      }
+    },
+    "room_schedule_mode": {
+      "options": {
+        "apartment": "Follow apartment schedule",
+        "room": "Separate schedule for this room"
       }
     }
   },
@@ -536,7 +465,7 @@
                 "secondary_valve": "Secondary TRV Valve (Optional)",
                 "battery_entity_2": "Secondary TRV Battery (Optional)",
                 "temp_control_mode": "Temperature Control Mode",
-                "external_schedule_entity": "External Comfort/Eco Schedule Entity (Optional)"
+                "room_schedule_mode": "Weekly Comfort/Eco Schedule"
               },
               "data_description": {
                 "zone_name": "Pick a preset room name or type your own custom name.",
@@ -547,8 +476,8 @@
                 "battery_entity": "Optional battery sensor for the primary TRV valve (auto-detected if left blank).",
                 "secondary_valve": "Optional second radiator valve position entity for dual-radiator rooms.",
                 "battery_entity_2": "Optional battery sensor for the second TRV valve (auto-detected if left blank).",
-                "temp_control_mode": "Choose target temperature source: By Apartment (shared), By Room (ZoneTherm room entities), or External (custom HA helpers/automations).",
-                "external_schedule_entity": "Unlocked in External mode: Home Assistant schedule, calendar, input_boolean, switch, or input_select entity (on/Comfort = Comfort, otherwise Eco)."
+                "temp_control_mode": "Choose target temperature source: By Apartment (shared apartment temperatures), or By Room (dedicated Comfort/Eco targets for this room).",
+                "room_schedule_mode": "Choose whether this room follows its apartment weekly schedule or uses its own separate room schedule."
               }
             },
             "thermal_night": {
@@ -613,22 +542,6 @@
             "comfort_target": "Initial Comfort target temperature for this room.",
             "eco_target": "Initial Eco / Away target temperature for this room."
           }
-        },
-        "zone_custom_temps": {
-          "title": "Custom Target Temperatures",
-          "description": "Link external input_number helpers for custom automations, or specify fixed fallback values.",
-          "data": {
-            "comfort_temp_entity": "Comfort Target Entity (Optional)",
-            "comfort_target": "Comfort Target Temperature",
-            "eco_temp_entity": "Eco Target Entity (Optional)",
-            "eco_target": "Eco Target Temperature"
-          },
-          "data_description": {
-            "comfort_temp_entity": "Optional input_number or number entity providing the Comfort setpoint.",
-            "comfort_target": "Target temperature entity (input_number) or fixed value for Comfort mode.",
-            "eco_temp_entity": "Optional input_number or number entity providing the Eco setpoint.",
-            "eco_target": "Target temperature entity (input_number) or fixed value for Eco / Away mode."
-          }
         }
       },
       "error": {
@@ -666,13 +579,11 @@
             "name": "Overnight Schedule",
             "data": {
               "night_start": "Night Lock Start Time",
-              "night_end": "Night Lock End Time",
-              "apartment_schedule_mode": "Apartment Comfort/Eco Schedule"
+              "night_end": "Night Lock End Time"
             },
             "data_description": {
               "night_start": "Time when overnight pre-warm positioning and silent TRV lock begin for this apartment.",
-              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes.",
-              "apartment_schedule_mode": "Choose whether all rooms in this apartment share one apartment schedule (configured on the next step) or each room has its own schedule."
+              "night_end": "Time when overnight silent TRV lock ends and daytime control resumes."
             }
           }
         }
@@ -733,15 +644,6 @@
             "data_description": {
               "season_mode": "Built-in switch creates switch.zonetherm_heating_season (defaults ON, no helper needed); External lets you use your own input_boolean below. When off, valves open to 100%.",
               "season_entity": "Select only if you chose External Home Assistant switch / automation above."
-            }
-          },
-          "schedule_config": {
-            "name": "Comfort/Eco Weekly Schedule Level",
-            "data": {
-              "schedule_mode": "Weekly Comfort/Eco Schedule Level"
-            },
-            "data_description": {
-              "schedule_mode": "House = set one shared schedule on the next step; Apartment = set schedules per apartment or room; External = pick your own mode selector / manage per room via Home Assistant entities."
             }
           },
           "weather_outdoor": {
@@ -855,40 +757,6 @@
               "notif_scope": "House = shared recipient rules; Apartment = separate recipient rules per apartment container.",
               "notif_dashboard_url": "Target dashboard path opened when tapping a notification (default: /lovelace/0).",
               "notif_configure_recipients": "Enable to assign mobile targets to Live Heating, Warnings, and Critical Anti-Freeze in the follow-up step."
-            }
-          }
-        }
-      },
-      "global_details": {
-        "title": "Schedule & Mode Configuration",
-        "description": "Configure the weekly schedule or external heating mode entity for the selected schedule level.",
-        "data": {
-          "mode_entity": "Heating Mode Selector"
-        },
-        "data_description": {
-          "mode_entity": "Optional input_select entity switching between Comfort and Eco modes."
-        },
-        "sections": {
-          "weekly_schedule": {
-            "name": "House Weekly Comfort/Eco Schedule (30-min intervals)",
-            "description": "Tip: You can also visually click and drag this schedule directly on a ZoneTherm dashboard card (in the Heating Control Center, room popup, or standalone ZoneTherm Weekly Schedule card).",
-            "data": {
-              "mon": "Monday (Comfort times)",
-              "tue": "Tuesday (Comfort times)",
-              "wed": "Wednesday (Comfort times)",
-              "thu": "Thursday (Comfort times)",
-              "fri": "Friday (Comfort times)",
-              "sat": "Saturday (Comfort times)",
-              "sun": "Sunday (Comfort times)"
-            },
-            "data_description": {
-              "mon": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00). Outside these ranges, Eco mode is used.",
-              "tue": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
-              "wed": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
-              "thu": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
-              "fri": "Comfort ranges in 30-min steps (e.g., 06:00-08:30, 16:00-22:00).",
-              "sat": "Comfort ranges in 30-min steps (e.g., 07:30-22:30).",
-              "sun": "Comfort ranges in 30-min steps (e.g., 07:30-22:00)."
             }
           }
         }

@@ -50,6 +50,7 @@ from .const import (
     STEP_COEFFICIENT,
     STEP_DELTA,
     STEP_NIGHT_LOSS_RATE,
+    TEMP_CONTROL_APARTMENT,
     TEMP_CONTROL_ROOM,
 )
 from .coordinator import ZoneThermCoordinator, get_entry_zones
@@ -161,7 +162,13 @@ async def async_setup_entry(
                 icon=zone_icon,
             ),
         ]
-        if zone.get(CONF_TEMP_CONTROL_MODE) == TEMP_CONTROL_ROOM:
+        if (
+            zone.get(CONF_TEMP_CONTROL_MODE) == TEMP_CONTROL_ROOM
+            or (
+                not zone.get(CONF_APARTMENT_ID)
+                and zone.get(CONF_TEMP_CONTROL_MODE) != TEMP_CONTROL_APARTMENT
+            )
+        ):
             room_entities.append(
                 ZoneThermRoomTempNumber(
                     coordinator,

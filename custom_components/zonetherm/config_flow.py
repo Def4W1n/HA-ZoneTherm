@@ -40,8 +40,6 @@ from homeassistant.helpers.selector import (
 from homeassistant.util import slugify
 
 from .const import (
-    APT_SCHEDULE_APARTMENT,
-    APT_SCHEDULE_ROOM,
     BOILER_RELAY_FAILSAFE,
     BOILER_RELAY_STANDARD,
     CONF_ADD_ANOTHER,
@@ -50,7 +48,6 @@ from .const import (
     CONF_ANTI_SEIZE_ENABLED,
     CONF_APARTMENT_ID,
     CONF_APARTMENT_NAME,
-    CONF_APARTMENT_SCHEDULE_MODE,
     CONF_AUTO_LEARN_ENABLED,
     CONF_BATTERY_ENTITY,
     CONF_BATTERY_ENTITY_2,
@@ -60,15 +57,12 @@ from .const import (
     CONF_BOILER_RELAY_MODE,
     CONF_CHART_URL,
     CONF_COMFORT_TARGET,
-    CONF_COMFORT_TEMP_ENTITY,
     CONF_DAY_OVERHEAT_OFFSET,
     CONF_DELTA_OFF,
     CONF_DELTA_ON,
     CONF_DRY_RUN,
     CONF_ECO_TARGET,
-    CONF_ECO_TEMP_ENTITY,
     CONF_ENTRY_TYPE,
-    CONF_EXTERNAL_SCHEDULE_ENTITY,
     CONF_FULL_OPEN_DEMAND,
     CONF_HEATING_COEFFICIENT,
     CONF_ICON,
@@ -76,7 +70,6 @@ from .const import (
     CONF_MIN_BOILER_OFF_MINUTES,
     CONF_MIN_BOILER_RUN_MINUTES,
     CONF_MIN_TOTAL_VALVE_OPEN,
-    CONF_MODE_ENTITY,
     CONF_NIGHT_END,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_LOSS_RATE,
@@ -86,8 +79,8 @@ from .const import (
     CONF_OUTDOOR_TEMP_ENTITY,
     CONF_POST_VENTILATION_DELAY,
     CONF_PRIMARY_VALVE,
+    CONF_ROOM_SCHEDULE_MODE,
     CONF_ROOMS_THRESHOLD,
-    CONF_SCHEDULE_MODE,
     CONF_SEASON_ENTITY,
     CONF_SEASON_MODE,
     CONF_SECONDARY_VALVE,
@@ -176,9 +169,8 @@ from .const import (
     NOTIF_SCOPE_APARTMENT,
     NOTIF_SCOPE_HOUSE,
     ROOM_PRESETS,
-    SCHEDULE_MODE_APARTMENT,
-    SCHEDULE_MODE_EXTERNAL,
-    SCHEDULE_MODE_HOUSE,
+    ROOM_SCHEDULE_APARTMENT,
+    ROOM_SCHEDULE_ROOM,
     SEASON_MODE_BUILTIN,
     SEASON_MODE_EXTERNAL,
     SECTION_ANTI_SEIZE_FREEZE,
@@ -191,7 +183,6 @@ from .const import (
     SECTION_NOTIFICATIONS,
     SECTION_REGULATION_CYCLE,
     SECTION_ROOM_HARDWARE,
-    SECTION_SCHEDULE_CONFIG,
     SECTION_SYSTEM_ENTITIES,
     SECTION_THERMAL_MODEL,
     SECTION_THERMAL_NIGHT,
@@ -213,7 +204,6 @@ from .const import (
     STEP_VENTILATION_TEMP_DROP,
     SUBENTRY_TYPE_ROOM,
     TEMP_CONTROL_APARTMENT,
-    TEMP_CONTROL_CUSTOM,
     TEMP_CONTROL_ROOM,
     VENTILATION_MODE_OFF,
     VENTILATION_MODE_TEMP_DROP,
@@ -243,9 +233,6 @@ _GLOBAL_SECTION_KEYS: dict[str, tuple[str, ...]] = {
     SECTION_HEATING_SEASON: (
         CONF_SEASON_MODE,
         CONF_SEASON_ENTITY,
-    ),
-    SECTION_SCHEDULE_CONFIG: (
-        CONF_SCHEDULE_MODE,
     ),
     SECTION_WEATHER_OUTDOOR: (
         CONF_WEATHER_ENTITY,
@@ -293,7 +280,6 @@ _APARTMENT_SECTION_KEYS: dict[str, tuple[str, ...]] = {
         CONF_ECO_TARGET,
     ),
     SECTION_APARTMENT_SCHEDULE: (
-        CONF_APARTMENT_SCHEDULE_MODE,
         CONF_NIGHT_START,
         CONF_NIGHT_END,
     ),
@@ -310,7 +296,7 @@ _ROOM_SECTION_KEYS: dict[str, tuple[str, ...]] = {
         CONF_SECONDARY_VALVE,
         CONF_BATTERY_ENTITY_2,
         CONF_TEMP_CONTROL_MODE,
-        CONF_EXTERNAL_SCHEDULE_ENTITY,
+        CONF_ROOM_SCHEDULE_MODE,
     ),
     SECTION_THERMAL_NIGHT: (
         CONF_HEATING_COEFFICIENT,
@@ -389,14 +375,6 @@ def _to_section_values(
     return grouped
 
 
-def _needs_global_details(global_data: Mapping[str, Any]) -> bool:
-    """Return True if conditional Step 1b (house weekly schedule or external mode_entity) is needed."""
-    return bool(
-        global_data.get(CONF_SCHEDULE_MODE)
-        in (SCHEDULE_MODE_HOUSE, SCHEDULE_MODE_EXTERNAL)
-    )
-
-
 def _global_schema(*, include_notification_controls: bool = False) -> vol.Schema:
     """Build categorized Step 1 schema for global hub and options flow."""
     fields: dict[Any, Any] = {
@@ -453,26 +431,6 @@ def _global_schema(*, include_notification_controls: bool = False) -> vol.Schema
                     ),
                     vol.Optional(CONF_SEASON_ENTITY): EntitySelector(
                         EntitySelectorConfig(domain="input_boolean")
-                    ),
-                }
-            ),
-            SectionConfig(collapsed=False),
-        ),
-        vol.Required(SECTION_SCHEDULE_CONFIG): section(
-            vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_SCHEDULE_MODE, default=SCHEDULE_MODE_HOUSE
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                SCHEDULE_MODE_HOUSE,
-                                SCHEDULE_MODE_APARTMENT,
-                                SCHEDULE_MODE_EXTERNAL,
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                            translation_key="schedule_mode",
-                        )
                     ),
                 }
             ),
@@ -761,21 +719,6 @@ def _global_schema(*, include_notification_controls: bool = False) -> vol.Schema
     return vol.Schema(fields)
 
 
-def _global_details_schema(global_data: Mapping[str, Any]) -> vol.Schema:
-    """Build conditional Step 1b schema for selected schedule mode (house/external)."""
-    fields: dict[Any, Any] = {}
-    sched_mode = global_data.get(CONF_SCHEDULE_MODE)
-    if sched_mode == SCHEDULE_MODE_HOUSE:
-        fields[vol.Optional(SECTION_WEEKLY_SCHEDULE)] = _weekly_schedule_section(
-            collapsed=False
-        )
-    elif sched_mode == SCHEDULE_MODE_EXTERNAL:
-        fields[vol.Optional(CONF_MODE_ENTITY)] = EntitySelector(
-            EntitySelectorConfig(domain="input_select")
-        )
-    return vol.Schema(fields)
-
-
 def _normalize_global_data(user_input: dict[str, Any]) -> dict[str, Any]:
     """Flatten sectioned input and normalize optional entities and numeric bounds."""
     filtered = {k: v for k, v in user_input.items() if k != SECTION_NOTIFICATIONS}
@@ -809,51 +752,17 @@ def _normalize_global_data(user_input: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
-def _global_schedule_mode(hass: HomeAssistant) -> str:
-    """Read configured schedule_mode from the global config entry."""
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.data.get(CONF_ENTRY_TYPE, ENTRY_TYPE_GLOBAL) == ENTRY_TYPE_GLOBAL:
-            mode = entry.data.get(CONF_SCHEDULE_MODE)
-            if mode in (
-                SCHEDULE_MODE_HOUSE,
-                SCHEDULE_MODE_APARTMENT,
-                SCHEDULE_MODE_EXTERNAL,
-            ):
-                return mode
-            return SCHEDULE_MODE_EXTERNAL
-    return SCHEDULE_MODE_HOUSE
-
-
-def _apartment_schema(
-    *,
-    allow_skip: bool = False,
-    schedule_mode: str = SCHEDULE_MODE_HOUSE,
-) -> vol.Schema:
+def _apartment_schema(*, allow_skip: bool = False) -> vol.Schema:
     """Build sectioned Step 1 schema for adding or editing an apartment."""
     name_key: Any = (
         vol.Optional(CONF_APARTMENT_NAME)
         if allow_skip
         else vol.Required(CONF_APARTMENT_NAME)
     )
-    apt_sched_fields: dict[Any, Any] = {}
-    if schedule_mode == SCHEDULE_MODE_APARTMENT:
-        apt_sched_fields[
-            vol.Required(
-                CONF_APARTMENT_SCHEDULE_MODE, default=APT_SCHEDULE_APARTMENT
-            )
-        ] = SelectSelector(
-            SelectSelectorConfig(
-                options=[APT_SCHEDULE_APARTMENT, APT_SCHEDULE_ROOM],
-                mode=SelectSelectorMode.DROPDOWN,
-                translation_key="apartment_schedule_mode",
-            )
-        )
-    apt_sched_fields[
-        vol.Optional(CONF_NIGHT_START, default=DEFAULT_NIGHT_START)
-    ] = TimeSelector()
-    apt_sched_fields[
-        vol.Optional(CONF_NIGHT_END, default=DEFAULT_NIGHT_END)
-    ] = TimeSelector()
+    apt_sched_fields: dict[Any, Any] = {
+        vol.Optional(CONF_NIGHT_START, default=DEFAULT_NIGHT_START): TimeSelector(),
+        vol.Optional(CONF_NIGHT_END, default=DEFAULT_NIGHT_END): TimeSelector(),
+    }
 
     fields: dict[Any, Any] = {
         vol.Required(SECTION_APARTMENT_GENERAL): section(
@@ -1066,8 +975,6 @@ def _global_auto_learn(hass: Any) -> bool:
 
 def _room_base_schema(
     *,
-    schedule_mode: str = SCHEDULE_MODE_HOUSE,
-    apt_schedule_mode: str = APT_SCHEDULE_APARTMENT,
     apartment_choices: list[tuple[str, str]] | None = None,
     auto_learn: bool = False,
 ) -> vol.Schema:
@@ -1110,26 +1017,25 @@ def _room_base_schema(
                 options=[
                     TEMP_CONTROL_APARTMENT,
                     TEMP_CONTROL_ROOM,
-                    TEMP_CONTROL_CUSTOM,
                 ],
                 mode=SelectSelectorMode.DROPDOWN,
                 translation_key="temp_control_mode",
             )
         ),
-    }
-    if schedule_mode == SCHEDULE_MODE_EXTERNAL:
-        hardware_fields[vol.Optional(CONF_EXTERNAL_SCHEDULE_ENTITY)] = EntitySelector(
-            EntitySelectorConfig(
-                domain=[
-                    "schedule",
-                    "calendar",
-                    "input_boolean",
-                    "binary_sensor",
-                    "switch",
-                    "input_select",
-                ]
+        vol.Required(
+            CONF_ROOM_SCHEDULE_MODE,
+            default=ROOM_SCHEDULE_APARTMENT,
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=[
+                    ROOM_SCHEDULE_APARTMENT,
+                    ROOM_SCHEDULE_ROOM,
+                ],
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key="room_schedule_mode",
             )
-        )
+        ),
+    }
 
     fields: dict[Any, Any] = {}
     if apartment_choices and len(apartment_choices) > 1:
@@ -1214,8 +1120,7 @@ def _room_base_schema(
         ),
         SectionConfig(collapsed=True),
     )
-    if schedule_mode == SCHEDULE_MODE_APARTMENT and apt_schedule_mode == APT_SCHEDULE_ROOM:
-        fields[vol.Optional(SECTION_WEEKLY_SCHEDULE)] = _weekly_schedule_section()
+    fields[vol.Optional(SECTION_WEEKLY_SCHEDULE)] = _weekly_schedule_section()
     return vol.Schema(fields)
 
 
@@ -1227,8 +1132,6 @@ def _parse_room_base_input(
     existing_rooms: Iterable[Mapping[str, Any]],
     is_new: bool,
     existing: Mapping[str, Any],
-    schedule_mode: str,
-    apt_schedule_mode: str,
     auto_learn: bool,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """Parse, validate, and normalize room base step input for subentry and setup wizard."""
@@ -1270,17 +1173,11 @@ def _parse_room_base_input(
     cleaned.setdefault(CONF_ICON, default_icon)
     cleaned.setdefault(CONF_VENTILATION_MODE, DEFAULT_VENTILATION_MODE)
     cleaned.setdefault(CONF_WINDOW_SENSORS, [])
-    if (
-        schedule_mode != SCHEDULE_MODE_EXTERNAL
-        and CONF_EXTERNAL_SCHEDULE_ENTITY in existing
-    ):
-        cleaned[CONF_EXTERNAL_SCHEDULE_ENTITY] = existing[
-            CONF_EXTERNAL_SCHEDULE_ENTITY
-        ]
-    if (
-        schedule_mode == SCHEDULE_MODE_APARTMENT
-        and apt_schedule_mode == APT_SCHEDULE_ROOM
-    ):
+    room_sched_mode = cleaned.get(CONF_ROOM_SCHEDULE_MODE, ROOM_SCHEDULE_APARTMENT)
+    if room_sched_mode not in (ROOM_SCHEDULE_APARTMENT, ROOM_SCHEDULE_ROOM):
+        room_sched_mode = ROOM_SCHEDULE_APARTMENT
+    cleaned[CONF_ROOM_SCHEDULE_MODE] = room_sched_mode
+    if room_sched_mode == ROOM_SCHEDULE_ROOM:
         cleaned[CONF_WEEKLY_SCHEDULE] = (
             room_sched
             if room_sched is not None
@@ -1334,42 +1231,6 @@ def _zone_room_temps_schema() -> vol.Schema:
     )
 
 
-def _zone_custom_temps_schema() -> vol.Schema:
-    """Build schema for custom external helper entities and fallback values."""
-    return vol.Schema(
-        {
-            vol.Optional(CONF_COMFORT_TEMP_ENTITY): EntitySelector(
-                EntitySelectorConfig(domain=["input_number", "number"])
-            ),
-            vol.Required(
-                CONF_COMFORT_TARGET, default=DEFAULT_COMFORT_TARGET
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=5.0,
-                    max=35.0,
-                    step=0.5,
-                    unit_of_measurement="°C",
-                    mode=NumberSelectorMode.BOX,
-                )
-            ),
-            vol.Optional(CONF_ECO_TEMP_ENTITY): EntitySelector(
-                EntitySelectorConfig(domain=["input_number", "number"])
-            ),
-            vol.Required(
-                CONF_ECO_TARGET, default=DEFAULT_ECO_TARGET
-            ): NumberSelector(
-                NumberSelectorConfig(
-                    min=5.0,
-                    max=35.0,
-                    step=0.5,
-                    unit_of_measurement="°C",
-                    mode=NumberSelectorMode.BOX,
-                )
-            ),
-        }
-    )
-
-
 def _clean_optional_fields(data: dict[str, Any]) -> dict[str, Any]:
     """Remove empty optional string values from user input."""
     return {k: v for k, v in data.items() if v not in (None, "")}
@@ -1378,7 +1239,7 @@ def _clean_optional_fields(data: dict[str, Any]) -> dict[str, Any]:
 class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle global setup (first entry) and apartment creation (subsequent entries)."""
 
-    VERSION = 2
+    VERSION = 3
 
     def __init__(self) -> None:
         """Initialize config flow state."""
@@ -1424,41 +1285,11 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._global_data = _normalize_global_data(user_input)
             self._apartments = []
-            if _needs_global_details(self._global_data):
-                return await self.async_step_global_details()
             return await self.async_step_apartments()
 
         return self.async_show_form(
             step_id="user",
             data_schema=_global_schema(include_notification_controls=False),
-        )
-
-    async def async_step_global_details(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Handle conditional Step 1b: house weekly schedule or external mode entity."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            sched, sched_errors = _extract_weekly_schedule(
-                user_input.get(SECTION_WEEKLY_SCHEDULE)
-            )
-            if sched_errors:
-                errors = sched_errors
-            else:
-                merged = dict(self._global_data)
-                if val := user_input.get(CONF_MODE_ENTITY):
-                    merged[CONF_MODE_ENTITY] = val
-                if merged.get(CONF_SCHEDULE_MODE) == SCHEDULE_MODE_HOUSE:
-                    merged[CONF_WEEKLY_SCHEDULE] = (
-                        sched if sched is not None else default_weekly_schedule()
-                    )
-                self._global_data = merged
-                return await self.async_step_apartments()
-
-        return self.async_show_form(
-            step_id="global_details",
-            data_schema=_global_details_schema(self._global_data),
-            errors=errors,
         )
 
     async def async_step_apartments(
@@ -1467,7 +1298,6 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle Step 2 during initial setup: create initial apartment containers."""
         errors: dict[str, str] = {}
 
-        schedule_mode = self._global_data.get(CONF_SCHEDULE_MODE, SCHEDULE_MODE_HOUSE)
         if user_input is not None:
             flat = _flatten_sections(user_input, _APARTMENT_SECTION_KEYS)
             add_another = bool(flat.get(CONF_ADD_ANOTHER, False))
@@ -1493,18 +1323,9 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
                         ),
                         CONF_NIGHT_END: flat.get(CONF_NIGHT_END, DEFAULT_NIGHT_END),
                     }
-                    if schedule_mode == SCHEDULE_MODE_APARTMENT:
-                        apt_mode = flat.get(
-                            CONF_APARTMENT_SCHEDULE_MODE, APT_SCHEDULE_APARTMENT
-                        )
-                        apt_dict[CONF_APARTMENT_SCHEDULE_MODE] = apt_mode
-                        if apt_mode == APT_SCHEDULE_APARTMENT:
-                            self._pending_apartment = apt_dict
-                            self._pending_add_another = add_another
-                            return await self.async_step_apartments_schedule()
-                    self._apartments.append(apt_dict)
-                    if not add_another:
-                        return await self.async_step_setup_rooms()
+                    self._pending_apartment = apt_dict
+                    self._pending_add_another = add_another
+                    return await self.async_step_apartments_schedule()
             elif not add_another:
                 if self._apartments:
                     return await self.async_step_setup_rooms()
@@ -1517,9 +1338,7 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="apartments",
-            data_schema=_apartment_schema(
-                allow_skip=True, schedule_mode=schedule_mode
-            ),
+            data_schema=_apartment_schema(allow_skip=True),
             errors=errors,
             description_placeholders={"apartments": existing_names},
         )
@@ -1557,12 +1376,6 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
                 "apartment_name": apt_dict.get(CONF_APARTMENT_NAME, "")
             },
         )
-
-    def _wizard_schedule_mode(self) -> str:
-        """Return schedule_mode for initial wizard or existing global entry."""
-        if self._global_data:
-            return self._global_data.get(CONF_SCHEDULE_MODE, SCHEDULE_MODE_HOUSE)
-        return _global_schedule_mode(self.hass)
 
     def _rooms_summary_text(self) -> str:
         """Format created apartments and their queued rooms for menu descriptions."""
@@ -1604,17 +1417,11 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Add a room inside the initial setup or add-apartment wizard."""
         errors: dict[str, str] = {}
-        schedule_mode = self._wizard_schedule_mode()
         apt_choices = [
             (apt[CONF_APARTMENT_ID], apt[CONF_APARTMENT_NAME])
             for apt in self._apartments
         ]
         apt_by_id = {apt[CONF_APARTMENT_ID]: apt for apt in self._apartments}
-        any_apt_room_sched = any(
-            apt.get(CONF_APARTMENT_SCHEDULE_MODE, APT_SCHEDULE_APARTMENT)
-            == APT_SCHEDULE_ROOM
-            for apt in self._apartments
-        )
 
         auto_learn = (
             bool(self._global_data.get(CONF_AUTO_LEARN_ENABLED, DEFAULT_AUTO_LEARN_ENABLED))
@@ -1630,9 +1437,6 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if not apt_id or apt_id not in apt_by_id:
                 apt_id = apt_choices[0][0]
-            apt_sched_mode = apt_by_id[apt_id].get(
-                CONF_APARTMENT_SCHEDULE_MODE, APT_SCHEDULE_APARTMENT
-            )
             cleaned, errors = _parse_room_base_input(
                 self.hass,
                 user_input,
@@ -1640,8 +1444,6 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
                 existing_rooms=self._apartment_rooms.get(apt_id, []),
                 is_new=True,
                 existing={},
-                schedule_mode=schedule_mode,
-                apt_schedule_mode=apt_sched_mode,
                 auto_learn=auto_learn,
             )
             if not errors:
@@ -1651,15 +1453,9 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._apartment_rooms.setdefault(apt_id, []).append(cleaned)
                     self._pending_room = {}
                     return await self._after_wizard_room()
-                if mode == TEMP_CONTROL_ROOM:
-                    return await self.async_step_wizard_room_temps()
-                return await self.async_step_wizard_custom_temps()
+                return await self.async_step_wizard_room_temps()
 
         schema = _room_base_schema(
-            schedule_mode=schedule_mode,
-            apt_schedule_mode=(
-                APT_SCHEDULE_ROOM if any_apt_room_sched else APT_SCHEDULE_APARTMENT
-            ),
             apartment_choices=apt_choices,
             auto_learn=auto_learn,
         )
@@ -1692,25 +1488,6 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="wizard_room_temps",
             data_schema=_zone_room_temps_schema(),
-        )
-
-    async def async_step_wizard_custom_temps(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Configure custom helper entities/targets for a wizard room."""
-        if user_input is not None:
-            flat = _flatten_sections(user_input, _ROOM_SECTION_KEYS)
-            cleaned = _clean_optional_fields(flat)
-            room_data = dict(self._pending_room)
-            room_data.update(cleaned)
-            apt_id = room_data[CONF_APARTMENT_ID]
-            self._apartment_rooms.setdefault(apt_id, []).append(room_data)
-            self._pending_room = {}
-            return await self._after_wizard_room()
-
-        return self.async_show_form(
-            step_id="wizard_custom_temps",
-            data_schema=_zone_custom_temps_schema(),
         )
 
     def _finish_initial_setup(self) -> ConfigFlowResult:
@@ -1756,7 +1533,6 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Add an apartment container entry via 'Add entry'."""
         errors: dict[str, str] = {}
-        schedule_mode = _global_schedule_mode(self.hass)
 
         if user_input is not None:
             flat = _flatten_sections(user_input, _APARTMENT_SECTION_KEYS)
@@ -1786,21 +1562,12 @@ class ZoneThermConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._single_apartment_mode = True
                 self._apartments = [apt_data]
                 self._apartment_rooms = {}
-                if schedule_mode == SCHEDULE_MODE_APARTMENT:
-                    apt_mode = flat.get(
-                        CONF_APARTMENT_SCHEDULE_MODE, APT_SCHEDULE_APARTMENT
-                    )
-                    apt_data[CONF_APARTMENT_SCHEDULE_MODE] = apt_mode
-                    if apt_mode == APT_SCHEDULE_APARTMENT:
-                        self._pending_apartment = apt_data
-                        return await self.async_step_add_apartment_schedule()
-                return await self.async_step_add_apartment_rooms()
+                self._pending_apartment = apt_data
+                return await self.async_step_add_apartment_schedule()
 
         return self.async_show_form(
             step_id="add_apartment",
-            data_schema=_apartment_schema(
-                allow_skip=False, schedule_mode=schedule_mode
-            ),
+            data_schema=_apartment_schema(allow_skip=False),
             errors=errors,
         )
 
@@ -1947,18 +1714,22 @@ class RoomSubentryFlowHandler(ConfigSubentryFlow):
 
         errors: dict[str, str] = {}
         apt_id = entry.data[CONF_APARTMENT_ID]
-        schedule_mode = _global_schedule_mode(self.hass)
-        apt_schedule_mode = entry.data.get(
-            CONF_APARTMENT_SCHEDULE_MODE, APT_SCHEDULE_APARTMENT
-        )
         auto_learn = self._is_auto_learn_enabled()
         coordinator = self.hass.data.get(DOMAIN, {}).get("coordinator")
         existing = (
             {} if self._is_new else dict(self._get_reconfigure_subentry().data)
         )
         if not self._is_new:
-            if CONF_TEMP_CONTROL_MODE not in existing:
-                existing[CONF_TEMP_CONTROL_MODE] = TEMP_CONTROL_CUSTOM
+            if existing.get(CONF_TEMP_CONTROL_MODE) not in (
+                TEMP_CONTROL_APARTMENT,
+                TEMP_CONTROL_ROOM,
+            ):
+                existing[CONF_TEMP_CONTROL_MODE] = TEMP_CONTROL_ROOM
+            if existing.get(CONF_ROOM_SCHEDULE_MODE) not in (
+                ROOM_SCHEDULE_APARTMENT,
+                ROOM_SCHEDULE_ROOM,
+            ):
+                existing[CONF_ROOM_SCHEDULE_MODE] = ROOM_SCHEDULE_APARTMENT
             zid_existing = existing.get(CONF_ZONE_ID)
             if coordinator is not None and zid_existing:
                 if zid_existing in coordinator.zone_coefficients:
@@ -1987,8 +1758,6 @@ class RoomSubentryFlowHandler(ConfigSubentryFlow):
                 existing_rooms=other_rooms,
                 is_new=self._is_new,
                 existing=existing,
-                schedule_mode=schedule_mode,
-                apt_schedule_mode=apt_schedule_mode,
                 auto_learn=auto_learn,
             )
             if not errors:
@@ -1996,26 +1765,16 @@ class RoomSubentryFlowHandler(ConfigSubentryFlow):
                 mode = cleaned[CONF_TEMP_CONTROL_MODE]
                 if mode == TEMP_CONTROL_APARTMENT:
                     return self._save_room(cleaned)
-                if mode == TEMP_CONTROL_ROOM:
-                    return await self.async_step_zone_room_temps()
-                return await self.async_step_zone_custom_temps()
+                return await self.async_step_zone_room_temps()
 
-        show_room_sched = (
-            schedule_mode == SCHEDULE_MODE_APARTMENT
-            and apt_schedule_mode == APT_SCHEDULE_ROOM
-        )
-        schema = _room_base_schema(
-            schedule_mode=schedule_mode,
-            apt_schedule_mode=apt_schedule_mode,
-            auto_learn=auto_learn,
-        )
+        schema = _room_base_schema(auto_learn=auto_learn)
         if existing:
             schema = self.add_suggested_values_to_schema(
                 schema,
                 _to_section_values(
                     existing,
                     _ROOM_SECTION_KEYS,
-                    include_weekly_schedule=show_room_sched,
+                    include_weekly_schedule=True,
                 ),
             )
 
@@ -2051,29 +1810,6 @@ class RoomSubentryFlowHandler(ConfigSubentryFlow):
             data_schema=schema,
         )
 
-    async def async_step_zone_custom_temps(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Configure external helper entities or fixed values for custom mode."""
-        if user_input is not None:
-            flat = _flatten_sections(user_input, _ROOM_SECTION_KEYS)
-            cleaned = _clean_optional_fields(flat)
-            room_data = dict(self._pending_room)
-            room_data.update(cleaned)
-            return self._save_room(room_data)
-
-        existing = (
-            {} if self._is_new else dict(self._get_reconfigure_subentry().data)
-        )
-        schema = self.add_suggested_values_to_schema(
-            _zone_custom_temps_schema(), existing
-        )
-        return self.async_show_form(
-            step_id="zone_custom_temps",
-            data_schema=schema,
-        )
-
-
 class ZoneThermOptionsFlow(OptionsFlow):
     """Handle options for either the global ZoneTherm entry or an apartment entry."""
 
@@ -2097,10 +1833,9 @@ class ZoneThermOptionsFlow(OptionsFlow):
     async def async_step_edit_apartment(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Step 1: edit an apartment container's name, temps, schedule mode, and night window."""
+        """Step 1: edit an apartment container's name, temps, and night window."""
         errors: dict[str, str] = {}
         existing = dict(self.config_entry.data)
-        schedule_mode = _global_schedule_mode(self.hass)
 
         if user_input is not None:
             flat = _flatten_sections(user_input, _APARTMENT_SECTION_KEYS)
@@ -2127,28 +1862,11 @@ class ZoneThermOptionsFlow(OptionsFlow):
                 new_data[CONF_NIGHT_END] = flat.get(
                     CONF_NIGHT_END, DEFAULT_NIGHT_END
                 )
-                if schedule_mode == SCHEDULE_MODE_APARTMENT:
-                    apt_mode = flat.get(
-                        CONF_APARTMENT_SCHEDULE_MODE, APT_SCHEDULE_APARTMENT
-                    )
-                    new_data[CONF_APARTMENT_SCHEDULE_MODE] = apt_mode
-                    if apt_mode == APT_SCHEDULE_APARTMENT:
-                        self._pending_apartment = new_data
-                        return await self.async_step_edit_apartment_schedule()
-                self.hass.config_entries.async_update_entry(
-                    self.config_entry,
-                    title=apt_name,
-                    data=new_data,
-                )
-                return self.async_create_entry(
-                    title="", data=dict(self.config_entry.options)
-                )
+                self._pending_apartment = new_data
+                return await self.async_step_edit_apartment_schedule()
 
         schema = self.add_suggested_values_to_schema(
-            _apartment_schema(
-                allow_skip=False,
-                schedule_mode=schedule_mode,
-            ),
+            _apartment_schema(allow_skip=False),
             _to_section_values(
                 existing,
                 _APARTMENT_SECTION_KEYS,
@@ -2213,13 +1931,6 @@ class ZoneThermOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Edit global system entities, cycle, ventilation, boiler control, and notifications."""
         existing = dict(self.config_entry.data)
-        cur_schedule_mode = existing.get(CONF_SCHEDULE_MODE)
-        if cur_schedule_mode not in (
-            SCHEDULE_MODE_HOUSE,
-            SCHEDULE_MODE_APARTMENT,
-            SCHEDULE_MODE_EXTERNAL,
-        ):
-            cur_schedule_mode = SCHEDULE_MODE_EXTERNAL
         cur_season_mode = existing.get(CONF_SEASON_MODE)
         if cur_season_mode not in (SEASON_MODE_BUILTIN, SEASON_MODE_EXTERNAL):
             cur_season_mode = SEASON_MODE_EXTERNAL
@@ -2227,17 +1938,10 @@ class ZoneThermOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             cleaned = _normalize_global_data(user_input)
-            for preserve_key in (
-                CONF_NOTIFICATION_SETTINGS,
-                CONF_WEEKLY_SCHEDULE,
-            ):
-                if preserve_key in existing:
-                    cleaned[preserve_key] = existing[preserve_key]
-            if (
-                cleaned.get(CONF_SCHEDULE_MODE) == SCHEDULE_MODE_EXTERNAL
-                and CONF_MODE_ENTITY in existing
-            ):
-                cleaned[CONF_MODE_ENTITY] = existing[CONF_MODE_ENTITY]
+            if CONF_NOTIFICATION_SETTINGS in existing:
+                cleaned[CONF_NOTIFICATION_SETTINGS] = existing[
+                    CONF_NOTIFICATION_SETTINGS
+                ]
 
             notif_section = user_input.get(SECTION_NOTIFICATIONS)
             self._edit_notif_recipients = False
@@ -2264,8 +1968,6 @@ class ZoneThermOptionsFlow(OptionsFlow):
                 )
 
             self._pending_global = cleaned
-            if _needs_global_details(cleaned):
-                return await self.async_step_global_details()
             if self._edit_notif_recipients:
                 return await self.async_step_notification_recipients()
 
@@ -2278,8 +1980,6 @@ class ZoneThermOptionsFlow(OptionsFlow):
             )
 
         suggested = dict(existing)
-        if CONF_SCHEDULE_MODE not in suggested:
-            suggested[CONF_SCHEDULE_MODE] = cur_schedule_mode
         if CONF_SEASON_MODE not in suggested:
             suggested[CONF_SEASON_MODE] = cur_season_mode
         if CONF_DRY_RUN not in suggested:
@@ -2309,64 +2009,6 @@ class ZoneThermOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="global_settings",
             data_schema=schema,
-        )
-
-    async def async_step_global_details(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Edit conditional global details (house weekly schedule or external mode entity)."""
-        errors: dict[str, str] = {}
-        existing = dict(self._pending_global or self.config_entry.data)
-
-        if user_input is not None:
-            sched, sched_errors = _extract_weekly_schedule(
-                user_input.get(SECTION_WEEKLY_SCHEDULE)
-            )
-            if sched_errors:
-                errors = sched_errors
-            else:
-                updated = dict(existing)
-                if updated.get(CONF_SCHEDULE_MODE) == SCHEDULE_MODE_EXTERNAL:
-                    if mode_ent := user_input.get(CONF_MODE_ENTITY):
-                        updated[CONF_MODE_ENTITY] = mode_ent
-                    else:
-                        updated.pop(CONF_MODE_ENTITY, None)
-                if updated.get(CONF_SCHEDULE_MODE) == SCHEDULE_MODE_HOUSE:
-                    updated[CONF_WEEKLY_SCHEDULE] = (
-                        sched
-                        if sched is not None
-                        else existing.get(
-                            CONF_WEEKLY_SCHEDULE, default_weekly_schedule()
-                        )
-                    )
-                self._pending_global = updated
-                if self._edit_notif_recipients:
-                    return await self.async_step_notification_recipients()
-                self.hass.config_entries.async_update_entry(
-                    self.config_entry,
-                    data=updated,
-                )
-                return self.async_create_entry(
-                    title="", data=dict(self.config_entry.options)
-                )
-
-        suggested_details: dict[str, Any] = {}
-        if CONF_MODE_ENTITY in existing:
-            suggested_details[CONF_MODE_ENTITY] = existing[CONF_MODE_ENTITY]
-        if existing.get(CONF_SCHEDULE_MODE) == SCHEDULE_MODE_HOUSE:
-            sched_cur = normalize_weekly_schedule(existing.get(CONF_WEEKLY_SCHEDULE))
-            suggested_details[SECTION_WEEKLY_SCHEDULE] = {
-                day: format_day_ranges(sched_cur[day]) for day in WEEKDAY_KEYS
-            }
-
-        schema = self.add_suggested_values_to_schema(
-            _global_details_schema(existing),
-            suggested_details,
-        )
-        return self.async_show_form(
-            step_id="global_details",
-            data_schema=schema,
-            errors=errors,
         )
 
     async def async_step_notification_recipients(

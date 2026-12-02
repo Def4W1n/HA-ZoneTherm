@@ -26,7 +26,6 @@ from .const import (
     ENTRY_TYPE_APARTMENT,
     ENTRY_TYPE_GLOBAL,
     MODE_COMFORT,
-    SCHEDULE_MODE_EXTERNAL,
     SEASON_MODE_BUILTIN,
 )
 from .coordinator import ZoneThermCoordinator, get_entry_zones
@@ -137,11 +136,6 @@ class ZoneThermDryRunSwitch(
             "maintenance_valve_position": self.coordinator.maintenance_valve_position,
             "day_overheat_offset": self.coordinator.day_overheat_offset,
             "full_open_demand": self.coordinator.full_open_demand,
-            "schedule_mode": (
-                self.coordinator.data.schedule_mode
-                if self.coordinator.data is not None
-                else SCHEDULE_MODE_EXTERNAL
-            ),
             "house_mode": (
                 self.coordinator.data.house_mode
                 if self.coordinator.data is not None
@@ -164,9 +158,8 @@ class ZoneThermDryRunSwitch(
             attrs["simulated_boiler_last_changed"] = (
                 self.coordinator.simulated_boiler_last_changed.isoformat()
             )
-        for key in ("boiler_entity", "mode_entity"):
-            if val := global_data.get(key):
-                attrs[key] = val
+        if boiler_ent := global_data.get("boiler_entity"):
+            attrs["boiler_entity"] = boiler_ent
         if season_ent := self.coordinator.effective_season_entity:
             attrs["season_entity"] = season_ent
         return attrs

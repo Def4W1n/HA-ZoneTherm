@@ -42,7 +42,6 @@ from .const import (
     DEFAULT_VENTILATION_MODE,
     DOMAIN,
     ENTRY_TYPE_GLOBAL,
-    SCHEDULE_MODE_HOUSE,
 )
 from .coordinator import ZoneThermCoordinator
 
@@ -270,7 +269,6 @@ def _build_coordinator_snapshot(coordinator: ZoneThermCoordinator) -> dict[str, 
             {
                 "apartment_id": aid,
                 "name": apt.get(CONF_APARTMENT_NAME, aid),
-                "apartment_schedule_mode": coordinator.get_apartment_schedule_mode(aid),
                 "comfort_temp": coordinator.apartment_comfort_temps.get(
                     aid, float(apt.get(CONF_COMFORT_TARGET, DEFAULT_COMFORT_TARGET))
                 ),
@@ -305,6 +303,7 @@ def _build_coordinator_snapshot(coordinator: ZoneThermCoordinator) -> dict[str, 
             "primary_valve": primary_valve,
             "secondary_valve": secondary_valve,
             "temp_control_mode": zone.get(CONF_TEMP_CONTROL_MODE),
+            "room_schedule_mode": coordinator.get_room_schedule_mode(zone),
             "ventilation_mode": zone.get(CONF_VENTILATION_MODE, DEFAULT_VENTILATION_MODE),
             "window_sensors": list(zone.get(CONF_WINDOW_SENSORS) or []),
             "heating_coefficient": coordinator.zone_coefficients.get(
@@ -371,7 +370,6 @@ def _build_coordinator_snapshot(coordinator: ZoneThermCoordinator) -> dict[str, 
         "runtime_flags": {
             "dry_run": coordinator.dry_run,
             "season_on": coordinator._resolve_season_on(),
-            "schedule_mode": coordinator.schedule_mode,
             "house_mode": data.house_mode if data else None,
             "auto_learn_enabled": coordinator.auto_learn_enabled,
             "boiler_relay_mode": coordinator.boiler_relay_mode,
@@ -414,11 +412,6 @@ def _build_coordinator_snapshot(coordinator: ZoneThermCoordinator) -> dict[str, 
                 coordinator.simulated_boiler_last_changed
             ),
         },
-        "house_weekly_schedule": (
-            coordinator.get_weekly_schedule("house")
-            if coordinator.schedule_mode == SCHEDULE_MODE_HOUSE
-            else None
-        ),
         "apartments": apartments_out,
         "zones": zones_out,
     }
