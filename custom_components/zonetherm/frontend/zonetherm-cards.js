@@ -3046,38 +3046,86 @@ class ZoneThermOverviewCard extends HTMLElement {
         .apt-holiday.visible {
           display: inline-flex;
         }
-        .apt-mode-badge,
-        .room-diff-badge {
+        .apt-pill {
           display: inline-flex;
           align-items: center;
+          gap: 7px;
+          padding: 3px 10px 3px 9px;
+          border-radius: 999px;
+          background: rgba(212, 132, 42, 0.16);
+          border: 1px solid rgba(212, 132, 42, 0.42);
+          font-size: 13px;
+        }
+        .apt-pill.eco {
+          background: rgba(102, 187, 106, 0.16);
+          border-color: rgba(102, 187, 106, 0.42);
+        }
+        .apt-pill-title {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          color: #e6e6e6;
+          font-weight: 500;
+        }
+        .apt-pill-title ha-icon {
+          --mdc-icon-size: 16px;
+          color: #e6e6e6;
+          opacity: 0.9;
+        }
+        .apt-pill-sep {
+          width: 1px;
+          height: 12px;
+          background: rgba(212, 132, 42, 0.42);
+        }
+        .apt-pill.eco .apt-pill-sep {
+          background: rgba(102, 187, 106, 0.42);
+        }
+        .apt-pill-mode {
+          color: #d4842a;
+          font-size: 11px;
+          font-weight: 700;
+        }
+        .apt-pill.eco .apt-pill-mode {
+          color: #66bb6a;
+        }
+        .apt-pill-holiday {
+          display: none;
+          align-items: center;
+          gap: 7px;
+        }
+        .apt-pill-holiday.visible {
+          display: inline-flex;
+        }
+        .apt-pill-holiday ha-icon {
+          --mdc-icon-size: 14px;
+          color: #ba68c8;
+          opacity: 1;
+        }
+        .room-diff-badge {
+          display: none;
+          align-items: center;
           gap: 4px;
-          padding: 2px 8px;
+          padding: 3px 8px;
           border-radius: 999px;
           font-size: 11px;
           font-weight: 600;
           line-height: 1.3;
           white-space: nowrap;
-          background: rgba(212, 132, 42, 0.14);
-          border: 1px solid rgba(212, 132, 42, 0.35);
+          background: #242424;
+          border: 1px solid rgba(212, 132, 42, 0.42);
           color: #d4842a;
         }
-        .apt-mode-badge ha-icon,
+        .room-diff-badge.visible {
+          display: inline-flex;
+        }
         .room-diff-badge ha-icon {
           --mdc-icon-size: 13px;
           color: inherit;
           opacity: 1;
         }
-        .apt-mode-badge.eco,
         .room-diff-badge.eco {
-          background: rgba(102, 187, 106, 0.14);
-          border-color: rgba(102, 187, 106, 0.35);
+          border-color: rgba(102, 187, 106, 0.42);
           color: #66bb6a;
-        }
-        .room-diff-badge {
-          display: none;
-        }
-        .room-diff-badge.visible {
-          display: inline-flex;
         }
         .cards-stack {
           display: flex;
@@ -3132,7 +3180,7 @@ class ZoneThermOverviewCard extends HTMLElement {
     }
     const now = new Date();
     for (const entry of this._aptModeHeadings) {
-      const { grp, badgeEl, badgeIcon, badgeLabel, diffItems } = entry;
+      const { grp, pillEl, modeLabel, diffItems } = entry;
       const aptHolidayOn = Boolean(
         grp.holidayEntity && hass.states?.[grp.holidayEntity]?.state === "on"
       );
@@ -3165,9 +3213,8 @@ class ZoneThermOverviewCard extends HTMLElement {
       }
       const aptIsEco = String(aptMode).toLowerCase() !== "comfort";
       const normalizedAptMode = aptIsEco ? "Eco" : "Comfort";
-      badgeEl.classList.toggle("eco", aptIsEco);
-      badgeIcon.setAttribute("icon", aptIsEco ? "mdi:leaf" : "mdi:sofa");
-      badgeLabel.textContent = normalizedAptMode;
+      pillEl.classList.toggle("eco", aptIsEco);
+      modeLabel.textContent = normalizedAptMode;
 
       for (const diff of diffItems) {
         const rm = diff.room;
@@ -3203,33 +3250,44 @@ class ZoneThermOverviewCard extends HTMLElement {
     const row = document.createElement("div");
     row.className = "section-heading";
 
-    const iconEl = document.createElement("ha-icon");
-    iconEl.setAttribute("icon", icon || "mdi:home");
-
-    const titleEl = document.createElement("span");
-    titleEl.textContent = text;
-
-    row.appendChild(iconEl);
-    row.appendChild(titleEl);
-
-    if (holidayEntityId) {
-      const holidayIcon = document.createElement("ha-icon");
-      holidayIcon.className = "apt-holiday";
-      holidayIcon.setAttribute("icon", "mdi:airplane");
-      row.appendChild(holidayIcon);
-      this._holidayEls.push({ el: holidayIcon, entityId: holidayEntityId });
-    }
-
     if (aptGroup) {
-      const badgeEl = document.createElement("span");
-      badgeEl.className = "apt-mode-badge";
-      const badgeIcon = document.createElement("ha-icon");
-      badgeIcon.setAttribute("icon", "mdi:sofa");
-      const badgeLabel = document.createElement("span");
-      badgeLabel.textContent = "Comfort";
-      badgeEl.appendChild(badgeIcon);
-      badgeEl.appendChild(badgeLabel);
-      row.appendChild(badgeEl);
+      const pillEl = document.createElement("span");
+      pillEl.className = "apt-pill";
+
+      const pillTitle = document.createElement("span");
+      pillTitle.className = "apt-pill-title";
+      const iconEl = document.createElement("ha-icon");
+      iconEl.setAttribute("icon", icon || "mdi:home");
+      const titleEl = document.createElement("span");
+      titleEl.textContent = text;
+      pillTitle.appendChild(iconEl);
+      pillTitle.appendChild(titleEl);
+
+      const sepEl = document.createElement("span");
+      sepEl.className = "apt-pill-sep";
+
+      const modeLabel = document.createElement("span");
+      modeLabel.className = "apt-pill-mode";
+      modeLabel.textContent = "Comfort";
+
+      pillEl.appendChild(pillTitle);
+      pillEl.appendChild(sepEl);
+      pillEl.appendChild(modeLabel);
+
+      if (holidayEntityId) {
+        const holWrap = document.createElement("span");
+        holWrap.className = "apt-pill-holiday";
+        const holSep = document.createElement("span");
+        holSep.className = "apt-pill-sep";
+        const holidayIcon = document.createElement("ha-icon");
+        holidayIcon.setAttribute("icon", "mdi:airplane");
+        holWrap.appendChild(holSep);
+        holWrap.appendChild(holidayIcon);
+        pillEl.appendChild(holWrap);
+        this._holidayEls.push({ el: holWrap, entityId: holidayEntityId });
+      }
+
+      row.appendChild(pillEl);
 
       const diffItems = [];
       for (const rm of aptGroup.rooms || []) {
@@ -3249,11 +3307,19 @@ class ZoneThermOverviewCard extends HTMLElement {
 
       this._aptModeHeadings.push({
         grp: aptGroup,
-        badgeEl,
-        badgeIcon,
-        badgeLabel,
+        pillEl,
+        modeLabel,
         diffItems,
       });
+    } else {
+      const iconEl = document.createElement("ha-icon");
+      iconEl.setAttribute("icon", icon || "mdi:home");
+
+      const titleEl = document.createElement("span");
+      titleEl.textContent = text;
+
+      row.appendChild(iconEl);
+      row.appendChild(titleEl);
     }
     return row;
   }
@@ -5999,7 +6065,7 @@ class ZoneThermPopupDialog extends HTMLElement {
       tempGrid.appendChild(
         this._makeStepperTile(
           "Comfort",
-          "mdi:sofa",
+          "mdi:fire",
           "amber",
           cfg.comfort_entity,
           0.5,
@@ -6010,7 +6076,7 @@ class ZoneThermPopupDialog extends HTMLElement {
     } else {
       const fixedC = document.createElement("div");
       fixedC.className = "tile tile-comfort";
-      fixedC.innerHTML = `<div class="tile-head"><div class="badge-circle amber"><ha-icon icon="mdi:sofa"></ha-icon></div><div class="tile-meta"><div class="tile-title">Comfort</div><div class="tile-sub">${formatTemp(Number(cfg.comfort_target ?? 21), this._hass)} °C (${cs ? "pevná" : "fixed"})</div></div></div>`;
+      fixedC.innerHTML = `<div class="tile-head"><div class="badge-circle amber"><ha-icon icon="mdi:fire"></ha-icon></div><div class="tile-meta"><div class="tile-title">Comfort</div><div class="tile-sub">${formatTemp(Number(cfg.comfort_target ?? 21), this._hass)} °C (${cs ? "pevná" : "fixed"})</div></div></div>`;
       tempGrid.appendChild(fixedC);
     }
 

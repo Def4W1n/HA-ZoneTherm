@@ -1104,7 +1104,7 @@ async def test_frontend_registration_storage_and_yaml_modes(
     assert ".status-circle.maintaining svg.status-svg" in js_source
     assert "thermometer-check" not in js_source
     assert "room-mode-badge" not in js_source
-    assert "apt-mode-badge" in js_source
+    assert "apt-pill" in js_source
     assert "room-diff-badge" in js_source
     assert "mode-pill" not in js_source
 
