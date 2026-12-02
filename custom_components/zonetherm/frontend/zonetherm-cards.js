@@ -1118,6 +1118,30 @@ class HeatingPillCard extends HTMLElement {
           text-overflow: ellipsis;
           min-width: 0;
         }
+        .room-mode-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          padding: 1px 6px;
+          border-radius: 999px;
+          font-size: 10px;
+          font-weight: 600;
+          letter-spacing: 0.02em;
+          line-height: 1.3;
+          white-space: nowrap;
+          flex-shrink: 0;
+          background: rgba(212, 132, 42, 0.14);
+          border: 1px solid rgba(212, 132, 42, 0.3);
+          color: #d4842a;
+        }
+        .room-mode-badge ha-icon {
+          --mdc-icon-size: 11px;
+        }
+        .room-mode-badge.eco {
+          background: rgba(102, 187, 106, 0.14);
+          border-color: rgba(102, 187, 106, 0.3);
+          color: #66bb6a;
+        }
         .valves-block {
           display: flex;
           flex-direction: column;
@@ -1553,6 +1577,10 @@ class HeatingPillCard extends HTMLElement {
           <div class="room-row">
             <ha-icon class="room-icon"></ha-icon>
             <span class="room-name"></span>
+            <span class="room-mode-badge">
+              <ha-icon class="room-mode-icon" icon="mdi:sofa"></ha-icon>
+              <span class="room-mode-label">Comfort</span>
+            </span>
             <span class="battery-badge" style="display:none;">
               <ha-icon class="battery-icon" icon="mdi:battery"></ha-icon>
               <span class="battery-text"></span>
@@ -1900,6 +1928,20 @@ class HeatingPillCard extends HTMLElement {
     // Target & current temperatures
     const modeState = virtualAttrs.active_mode || "Comfort";
     const isComfort = !isHoliday && modeState.toLowerCase() === "comfort";
+    const roomModeBadge = this.shadowRoot.querySelector(".room-mode-badge");
+    const roomModeIcon = this.shadowRoot.querySelector(".room-mode-icon");
+    const roomModeLabel = this.shadowRoot.querySelector(".room-mode-label");
+    if (roomModeBadge && roomModeIcon && roomModeLabel) {
+      roomModeBadge.classList.toggle("eco", !isComfort);
+      roomModeIcon.setAttribute("icon", isComfort ? "mdi:sofa" : "mdi:leaf");
+      roomModeLabel.textContent = isComfort ? "Comfort" : "Eco";
+      roomModeBadge.setAttribute(
+        "title",
+        isCzech(hass)
+          ? `Aktivní režim místnosti: ${isComfort ? "Comfort" : "Eco"}`
+          : `Active room mode: ${isComfort ? "Comfort" : "Eco"}`
+      );
+    }
     const comfortFallback = Number.isFinite(Number(cfg.comfort_target))
       ? Number(cfg.comfort_target)
       : 21.0;
@@ -2488,10 +2530,6 @@ class HeatingHeaderCard extends HTMLElement {
           border-color: #d4842a;
           box-shadow: 0 0 14px rgba(212, 132, 42, 0.35);
         }
-        .header-card.boiler-on.eco {
-          border-color: #66bb6a;
-          box-shadow: 0 0 14px rgba(102, 187, 106, 0.35);
-        }
         .header-card.anti-freeze {
           border-color: #4dd0e1;
           box-shadow: 0 0 14px rgba(77, 208, 225, 0.35);
@@ -2520,10 +2558,6 @@ class HeatingHeaderCard extends HTMLElement {
         }
         .header-card.boiler-on .flame-circle {
           background: #966126;
-          color: #ffffff;
-        }
-        .header-card.boiler-on.eco .flame-circle {
-          background: #235c27;
           color: #ffffff;
         }
         .header-card.anti-freeze .flame-circle {
@@ -2558,9 +2592,6 @@ class HeatingHeaderCard extends HTMLElement {
         .header-card.boiler-on .duration {
           color: #d4842a;
         }
-        .header-card.boiler-on.eco .duration {
-          color: #66bb6a;
-        }
         .header-card.anti-freeze .duration {
           color: #4dd0e1;
         }
@@ -2586,24 +2617,6 @@ class HeatingHeaderCard extends HTMLElement {
         }
         .dry-run-badge.visible {
           display: inline-flex;
-        }
-        .mode-pill {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          padding: 6px 12px;
-          border-radius: 999px;
-          background: #2a2a2a;
-          color: #e0e0e0;
-          font-size: 12px;
-          font-weight: 600;
-        }
-        .mode-pill ha-icon {
-          --mdc-icon-size: 16px;
-          color: #d4842a;
-        }
-        .mode-pill.eco ha-icon {
-          color: #66bb6a;
         }
         .season-bubble {
           width: 34px;
@@ -2634,10 +2647,6 @@ class HeatingHeaderCard extends HTMLElement {
         </div>
         <div class="right-group">
           <span class="dry-run-badge">SIMULATION</span>
-          <span class="mode-pill">
-            <ha-icon class="mode-icon" icon="mdi:sofa"></ha-icon>
-            <span class="mode-label"></span>
-          </span>
           <span class="season-bubble">
             <ha-icon class="season-icon" icon="mdi:snowflake"></ha-icon>
           </span>
@@ -2815,28 +2824,6 @@ class HeatingHeaderCard extends HTMLElement {
     const badgeEl = this.shadowRoot.querySelector(".dry-run-badge");
     badgeEl.textContent = cs ? "SIMULACE" : "SIMULATION";
     badgeEl.classList.toggle("visible", dryRunOn);
-
-    // Mode pill (driven by built-in weekly schedule)
-    const rawModeState = dryAttrs.house_mode || "Comfort";
-    const lowerMode = String(rawModeState).toLowerCase();
-    const isComfort = lowerMode === "comfort";
-    const isMixed = lowerMode === "mixed";
-    cardEl.classList.toggle("eco", !isComfort && !isMixed);
-    const modePill = this.shadowRoot.querySelector(".mode-pill");
-    const modeIcon = this.shadowRoot.querySelector(".mode-icon");
-    const modeLabel = this.shadowRoot.querySelector(".mode-label");
-    modePill.classList.toggle("eco", !isComfort && !isMixed);
-    modeIcon.setAttribute(
-      "icon",
-      isMixed ? "mdi:calendar-clock" : isComfort ? "mdi:sofa" : "mdi:leaf"
-    );
-    modeLabel.textContent = isMixed
-      ? cs
-        ? "Rozvrh"
-        : "Schedule"
-      : isComfort
-        ? "Comfort"
-        : "Eco";
 
     // Season bubble (defaults to winter/heating if season_entity is not configured)
     const seasonOn = seasonEntity

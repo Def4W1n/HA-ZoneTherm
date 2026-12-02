@@ -1097,6 +1097,8 @@ async def test_frontend_registration_storage_and_yaml_modes(
     assert 'icon="mdi:radiator"' in js_source
     assert ".status-circle.maintaining svg.status-svg" in js_source
     assert "thermometer-check" not in js_source
+    assert "room-mode-badge" in js_source
+    assert "mode-pill" not in js_source
 
     await async_register_frontend(hass)
     items_after = lovelace_data.resources.async_items()

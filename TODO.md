@@ -51,8 +51,8 @@
   - [ ] Možnost kopírovat rozvrh mezi byty/místnostmi (nejen mezi dny v rámci jednoho rozvrhu)
 - [x] **Zjednodušení úrovní týdenního kalendáře (`Byt / Místnost`):**
   - [x] Odstraněna úroveň domu (`house`), globální nastavení rozvrhu i externí automatizační entity (`mode_entity`, `external_schedule_entity`, `comfort/eco_temp_entity`, `custom`); byt je nejvyšší jednotkou rozvrhu i teplot a každá místnost si nezávisle volí *Podle bytu / Podle místnosti* (s migrací `v2 → v3`)
-- [ ] **Zpřehlednit ukazatel `Comfort / Eco` v UI podle bytů a místností:**
-  - [ ] Nahradit/doplnit jediný celodomovní ukazatel `Comfort / Eco / Rozvrh` na hlavičce tak, aby bylo na kartě vidět, v jakém režimu je každý byt i případné odchylky jednotlivých místností (včetně Dovolené)
+- [x] **Zpřehlednit ukazatel `Comfort / Eco` v UI podle bytů a místností:**
+  - [x] Odstraněn celodomovní ukazatel `Comfort / Eco` z centrální pilulky hlavičky a přidán čistě informační odznak `Comfort / Eco` přímo vedle názvu každé místnosti
 - [ ] **Rozšířené statistiky chodu:**
   - [ ] Denní / týdenní souhrn doby sepnutí kotle a přehled nejčastějších důvodů přerušení (okno, průtok, min. pauza)
 - [ ] **Chytré kvórum kotle a průtok při částečné dovolené:**
