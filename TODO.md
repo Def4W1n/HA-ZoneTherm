@@ -12,6 +12,7 @@
   - [ ] Živé topení (`chronometer` + otevření dashboardu po tapnutí + okamžité smazání pro byt po zavření hlavic)
   - [ ] Sdružené varování (nízká baterie `<= 20 %`, nedostupná TRV / teploměr / okenní senzor / kotel)
   - [ ] Kritická výstraha při simulaci/aktivaci `Anti-Freeze` (obejití tichého režimu)
+  - [ ] Doplnit do `Anti-Freeze` notifikace upozornění na otevřené okno (když ochrana proti mrazu naběhne při otevřeném okně, upozornit v kritické notifikaci konkrétně na otevřené okno v dané místnosti)
 - [ ] **Potlačit falešná upozornění na nedostupnost po restartu HA:**
   - [ ] Vyřešit upozornění na nedostupnost (`TRV` / teploměr / okenní senzor / kotel), která chodí po restartu Home Assistanta před naběhnutím entit a integrací (např. startovní grace perioda)
 - [ ] **Ověření chodu v simulaci (`Dry Run`)** na produkčních datech z reálných senzorů
@@ -39,6 +40,7 @@
 ## 3. Pokročilé funkce a doladění podle provozu
 - [ ] **Automatická topná sezóna podle venkovní teploty a počasí:**
   - [ ] Automatické přepínání léto/zima podle venkovního čidla / předpovědi (např. klouzavý průměr nad prahem + hystereze proti kolísání na jaře a na podzim) jako volba vedle vestavěného přepínače a externího helperu
+  - [ ] Vyřešit výpadek externí entity sezóny (`season_on is None` → `unavailable`/`unknown`), např. dočasně podržet poslední známý stav nebo bezpečně odstavit kotel místo přeskočení řídicího cyklu
 - [ ] **Vyhodnocení přesnosti Auto-Learn po prvních týdnech topení:**
   - [ ] Kontrola konvergence koeficientů náročnosti (`heating_coefficient`) a nočních tepelných ztrát (`night_loss_rate`)
 - [ ] **Chytré samoučící udržovací otevření hlavic (Auto-Learn Maintenance Opening):**
@@ -49,6 +51,8 @@
   - [ ] Možnost kopírovat rozvrh mezi byty/místnostmi (nejen mezi dny v rámci jednoho rozvrhu)
 - [ ] **Zjednodušení úrovní týdenního kalendáře (`Dům / Byt / Místnost`):**
   - [ ] Odstranit matoucí dvoustupňové nastavování pro jednobytové domy (kde `Byt` bez rozkliknutí místností duplikuje `Dům`) — buď přidat přímou globální volbu pro místnosti, nebo sjednotit logiku podle teplot: byt/dům má výchozí kalendář a každá místnost si jen vybere *Podle bytu / Podle místnosti / Vlastní entita z HA*
+- [ ] **Zpřehlednit ukazatel `Comfort / Eco` v UI podle bytů a místností:**
+  - [ ] Nahradit/doplnit jediný celodomovní ukazatel `Comfort / Eco / Rozvrh` na hlavičce tak, aby bylo na kartě vidět, v jakém režimu je každý byt i případné odchylky jednotlivých místností (včetně Dovolené)
 - [ ] **Rozšířené statistiky chodu:**
   - [ ] Denní / týdenní souhrn doby sepnutí kotle a přehled nejčastějších důvodů přerušení (okno, průtok, min. pauza)
 - [ ] **Chytré kvórum kotle a průtok při částečné dovolené:**
