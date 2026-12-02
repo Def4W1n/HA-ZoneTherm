@@ -227,8 +227,8 @@ async def test_proportional_calculation_with_coefficients(
         == "45"
     )
 
-    # Verify clamping to minimum 25% for small positive deficit and 0% for satisfied zone
-    hass.states.async_set("sensor.moms_living_room_temp", "20.9")
+    # Verify clamping to minimum 25% for small hungry deficit, 15% maintenance hold at target, and 0% on overheat
+    hass.states.async_set("sensor.moms_living_room_temp", "20.7")
     hass.states.async_set("sensor.moms_bedroom_temp", "21.0")
     await hass.async_block_till_done()
 
@@ -236,6 +236,12 @@ async def test_proportional_calculation_with_coefficients(
         hass.states.get("sensor.zonetherm_moms_living_room_virtual_valve").state
         == "25"
     )
+    assert (
+        hass.states.get("sensor.zonetherm_moms_bedroom_virtual_valve").state
+        == "15"
+    )
+    hass.states.async_set("sensor.moms_bedroom_temp", "21.5")
+    await hass.async_block_till_done()
     assert (
         hass.states.get("sensor.zonetherm_moms_bedroom_virtual_valve").state
         == "0"
@@ -1097,7 +1103,9 @@ async def test_frontend_registration_storage_and_yaml_modes(
     assert 'icon="mdi:radiator"' in js_source
     assert ".status-circle.maintaining svg.status-svg" in js_source
     assert "thermometer-check" not in js_source
-    assert "room-mode-badge" in js_source
+    assert "room-mode-badge" not in js_source
+    assert "apt-mode-badge" in js_source
+    assert "room-diff-badge" in js_source
     assert "mode-pill" not in js_source
 
     await async_register_frontend(hass)
@@ -4993,6 +5001,7 @@ async def test_weekly_schedule_apartment_and_room_levels(
     assert "schedule_mode" not in layout
     byt_a_l = next(a for a in layout["apartments"] if a["name"] == "Apt A")
     byt_b_l = next(a for a in layout["apartments"] if a["name"] == "Apt B")
+    assert byt_a_l["active_mode"] == MODE_COMFORT
     assert byt_a_l["rooms"][0]["card"]["room_schedule_mode"] == ROOM_SCHEDULE_APARTMENT
     assert byt_b_l["rooms"][0]["card"]["room_schedule_mode"] == ROOM_SCHEDULE_ROOM
     assert byt_b_l["rooms"][0]["card"]["weekly_schedule"]["mon"] == ["07:30-08:30"]
@@ -6644,10 +6653,11 @@ async def test_daytime_maintenance_hold_overheat_shutoff_and_deficit_cap(
     await hass.async_block_till_done()
     assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
 
-    # 3. Bedroom reaches 21.0°C -> settles to 15% maintenance hold (NOT 0%)
+    # 3. Bedroom reaches 21.0°C -> settles to 15% maintenance hold (NOT 0%) and reports 15% virtual demand
     hass.states.async_set("sensor.bedroom_temp", "21.0")
     await hass.async_block_till_done()
     assert hass.states.get("number.bedroom_valve_position").state == "15"
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").state == "15"
 
     # 4. Small dip to 20.9°C (>= 21.0 - 0.2 = 20.8°C) keeps maintenance hold without cycling
     service_recorder.clear()
@@ -6660,6 +6670,7 @@ async def test_daytime_maintenance_hold_overheat_shutoff_and_deficit_cap(
     hass.states.async_set("sensor.bedroom_temp", "21.5")
     await hass.async_block_till_done()
     assert hass.states.get("number.bedroom_valve_position").state == "0"
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").state == "0"
 
     # 6. Cools to 20.9°C (>= 20.8°C) -> remains at 0% (hysteresis)
     hass.states.async_set("sensor.bedroom_temp", "20.9")
@@ -6937,6 +6948,8 @@ async def test_boiler_start_near_target_maintenance_and_delta_off_maintaining(
     assert hass.states.get("number.kitchen_valve_position").state == "95"
     assert hass.states.get("number.bedroom_valve_position").state == "15"
     assert hass.states.get("number.office_valve_position").state == "15"
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").state == "15"
+    assert hass.states.get("sensor.zonetherm_office_virtual_valve").state == "15"
 
     freezer.tick(timedelta(seconds=15))
     async_fire_time_changed(hass)

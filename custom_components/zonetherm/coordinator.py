@@ -3081,13 +3081,38 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     and (virtual_valves.get(zid, 0) > 0 or zone_planned > 0)
                 )
             )
+            maint_virtual = (
+                zone_planned
+                if (
+                    season_on is True
+                    and self.maintenance_valve_position > 0
+                    and 0 < zone_planned <= self.maintenance_valve_position
+                    and (
+                        is_maintaining
+                        or (
+                            desired_boiler_on
+                            and not hungry_map.get(zid)
+                            and zone_planned == self.maintenance_valve_position
+                            and not is_night_locked
+                            and not temp_failed_map.get(zid)
+                            and not eff_window_map.get(zid)
+                            and not eff_post_vent_map.get(zid)
+                            and zid not in self._day_overheat_closed_zones
+                        )
+                    )
+                )
+                else 0
+            )
+            effective_virtual = (
+                maint_virtual if maint_virtual > 0 else virtual_valves.get(zid, 0)
+            )
             post_vent_until = post_vent_until_map[zid]
             boost_until = boost_until_map[zid]
             last_learned = self._last_learned_at.get(zid)
             zone_states[zid] = ZoneRuntimeState(
                 zone_id=zid,
                 name=zone[CONF_ZONE_NAME],
-                virtual_valve=virtual_valves.get(zid, 0),
+                virtual_valve=effective_virtual,
                 hungry=hungry_map.get(zid, False),
                 predicted_morning_temp=predicted_morning,
                 current_temp=current_temp,

@@ -309,7 +309,7 @@
               "battery_entity": "Volitelný senzor baterie hlavní TRV hlavice (při nevyplnění se zkusí najít automaticky).",
               "secondary_valve": "Volitelná druhá TRV hlavice pro místnosti se dvěma radiátory.",
               "battery_entity_2": "Volitelný senzor baterie druhé TRV hlavice (při nevyplnění se zkusí najít automaticky).",
-              "temp_control_mode": "Zvolte zdroj cílových teplot: Podle bytu (sdílené teploty bytu), nebo Podle místnosti (samostatné teploty Comfort/Eco pro tuto místnost).",
+              "temp_control_mode": "Zvolte zdroj cílových teplot: Podle teplot bytu (sdílené teploty bytu), nebo Vlastní teploty místnosti (samostatné teploty Comfort/Eco pro tuto místnost).",
               "room_schedule_mode": "Zvolte, zda se tato místnost řídí týdenním kalendářem bytu, nebo používá vlastní samostatný kalendář místnosti."
             }
           },
@@ -405,8 +405,8 @@
     },
     "temp_control_mode": {
       "options": {
-        "apartment": "Podle bytu",
-        "room": "Podle místnosti"
+        "apartment": "Podle teplot bytu",
+        "room": "Vlastní teploty místnosti"
       }
     },
     "ventilation_mode": {
@@ -476,7 +476,7 @@
                 "battery_entity": "Volitelný senzor baterie hlavní TRV hlavice (při nevyplnění se zkusí najít automaticky).",
                 "secondary_valve": "Volitelná druhá TRV hlavice pro místnosti se dvěma radiátory.",
                 "battery_entity_2": "Volitelný senzor baterie druhé TRV hlavice (při nevyplnění se zkusí najít automaticky).",
-                "temp_control_mode": "Zvolte zdroj cílových teplot: Podle bytu (sdílené teploty bytu), nebo Podle místnosti (samostatné teploty Comfort/Eco pro tuto místnost).",
+                "temp_control_mode": "Zvolte zdroj cílových teplot: Podle teplot bytu (sdílené teploty bytu), nebo Vlastní teploty místnosti (samostatné teploty Comfort/Eco pro tuto místnost).",
                 "room_schedule_mode": "Zvolte, zda se tato místnost řídí týdenním kalendářem bytu, nebo používá vlastní samostatný kalendář místnosti."
               }
             },

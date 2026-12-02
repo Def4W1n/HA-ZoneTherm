@@ -309,7 +309,7 @@
               "battery_entity": "Optional battery sensor for the primary TRV valve (auto-detected if left blank).",
               "secondary_valve": "Optional second radiator valve position entity for dual-radiator rooms.",
               "battery_entity_2": "Optional battery sensor for the second TRV valve (auto-detected if left blank).",
-              "temp_control_mode": "Choose target temperature source: By Apartment (shared apartment temperatures), or By Room (dedicated Comfort/Eco targets for this room).",
+              "temp_control_mode": "Choose whether this room follows its apartment target temperatures or uses its own separate Comfort/Eco temperatures.",
               "room_schedule_mode": "Choose whether this room follows its apartment weekly schedule or uses its own separate room schedule."
             }
           },
@@ -405,8 +405,8 @@
     },
     "temp_control_mode": {
       "options": {
-        "apartment": "By Apartment",
-        "room": "By Room"
+        "apartment": "Follow apartment temperatures",
+        "room": "Separate temperatures for this room"
       }
     },
     "ventilation_mode": {
@@ -476,7 +476,7 @@
                 "battery_entity": "Optional battery sensor for the primary TRV valve (auto-detected if left blank).",
                 "secondary_valve": "Optional second radiator valve position entity for dual-radiator rooms.",
                 "battery_entity_2": "Optional battery sensor for the second TRV valve (auto-detected if left blank).",
-                "temp_control_mode": "Choose target temperature source: By Apartment (shared apartment temperatures), or By Room (dedicated Comfort/Eco targets for this room).",
+                "temp_control_mode": "Choose whether this room follows its apartment target temperatures or uses its own separate Comfort/Eco temperatures.",
                 "room_schedule_mode": "Choose whether this room follows its apartment weekly schedule or uses its own separate room schedule."
               }
             },

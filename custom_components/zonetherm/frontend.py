@@ -11,6 +11,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import DOMAIN as LOVELACE_DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_APARTMENT_ID,
@@ -49,6 +50,8 @@ from .const import (
     ENTITY_HEATING_SEASON,
     ENTRY_TYPE_APARTMENT,
     ENTRY_TYPE_GLOBAL,
+    MODE_COMFORT,
+    MODE_ECO,
     NOTIF_CAT_CRITICAL,
     NOTIF_CAT_LIVE_HEATING,
     NOTIF_CAT_WARNINGS,
@@ -64,6 +67,7 @@ from .notifications import (
     DEFAULT_NOTIFICATION_SETTINGS,
     discover_notification_targets,
 )
+from .schedule import is_comfort_at
 import voluptuous as vol
 
 _LOGGER = logging.getLogger(__name__)
@@ -336,8 +340,17 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
             "rooms": apt_rooms.get(aid, []),
         }
         if coordinator:
-            apt_entry_payload["weekly_schedule"] = coordinator.get_weekly_schedule(
-                "apartment", aid
+            apt_sched = coordinator.get_weekly_schedule("apartment", aid)
+            apt_entry_payload["weekly_schedule"] = apt_sched
+            apt_holiday = coordinator.apartment_holidays.get(aid) is True
+            apt_entry_payload["active_mode"] = (
+                MODE_ECO
+                if apt_holiday
+                else (
+                    MODE_COMFORT
+                    if is_comfort_at(apt_sched, dt_util.now())
+                    else MODE_ECO
+                )
             )
         apartments_payload.append(apt_entry_payload)
 

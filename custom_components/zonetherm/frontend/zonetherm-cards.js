@@ -180,6 +180,15 @@ function slotMatrixToSchedule(matrix) {
   return out;
 }
 
+function isComfortAtSchedule(schedule, dt = new Date()) {
+  const src = schedule || DEFAULT_WEEKLY_SCHEDULE;
+  const jsDay = dt.getDay();
+  const dayKey = WEEKDAY_KEYS[jsDay === 0 ? 6 : jsDay - 1];
+  const slot = dt.getHours() * 2 + (dt.getMinutes() >= 30 ? 1 : 0);
+  const slots = rangesToSlots(src[dayKey] || []);
+  return Boolean(slots[slot]);
+}
+
 function collectEditableScheduleTargets(layout, cs) {
   const targets = [];
   if (!layout) return targets;
@@ -1118,30 +1127,6 @@ class HeatingPillCard extends HTMLElement {
           text-overflow: ellipsis;
           min-width: 0;
         }
-        .room-mode-badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 3px;
-          padding: 1px 6px;
-          border-radius: 999px;
-          font-size: 10px;
-          font-weight: 600;
-          letter-spacing: 0.02em;
-          line-height: 1.3;
-          white-space: nowrap;
-          flex-shrink: 0;
-          background: rgba(212, 132, 42, 0.14);
-          border: 1px solid rgba(212, 132, 42, 0.3);
-          color: #d4842a;
-        }
-        .room-mode-badge ha-icon {
-          --mdc-icon-size: 11px;
-        }
-        .room-mode-badge.eco {
-          background: rgba(102, 187, 106, 0.14);
-          border-color: rgba(102, 187, 106, 0.3);
-          color: #66bb6a;
-        }
         .valves-block {
           display: flex;
           flex-direction: column;
@@ -1577,10 +1562,6 @@ class HeatingPillCard extends HTMLElement {
           <div class="room-row">
             <ha-icon class="room-icon"></ha-icon>
             <span class="room-name"></span>
-            <span class="room-mode-badge">
-              <ha-icon class="room-mode-icon" icon="mdi:sofa"></ha-icon>
-              <span class="room-mode-label">Comfort</span>
-            </span>
             <span class="battery-badge" style="display:none;">
               <ha-icon class="battery-icon" icon="mdi:battery"></ha-icon>
               <span class="battery-text"></span>
@@ -1928,20 +1909,6 @@ class HeatingPillCard extends HTMLElement {
     // Target & current temperatures
     const modeState = virtualAttrs.active_mode || "Comfort";
     const isComfort = !isHoliday && modeState.toLowerCase() === "comfort";
-    const roomModeBadge = this.shadowRoot.querySelector(".room-mode-badge");
-    const roomModeIcon = this.shadowRoot.querySelector(".room-mode-icon");
-    const roomModeLabel = this.shadowRoot.querySelector(".room-mode-label");
-    if (roomModeBadge && roomModeIcon && roomModeLabel) {
-      roomModeBadge.classList.toggle("eco", !isComfort);
-      roomModeIcon.setAttribute("icon", isComfort ? "mdi:sofa" : "mdi:leaf");
-      roomModeLabel.textContent = isComfort ? "Comfort" : "Eco";
-      roomModeBadge.setAttribute(
-        "title",
-        isCzech(hass)
-          ? `Aktivní režim místnosti: ${isComfort ? "Comfort" : "Eco"}`
-          : `Active room mode: ${isComfort ? "Comfort" : "Eco"}`
-      );
-    }
     const comfortFallback = Number.isFinite(Number(cfg.comfort_target))
       ? Number(cfg.comfort_target)
       : 21.0;
@@ -2990,6 +2957,7 @@ class ZoneThermOverviewCard extends HTMLElement {
     this._fetching = false;
     this._childCards = [];
     this._holidayEls = [];
+    this._aptModeHeadings = [];
   }
 
   static getConfigElement() {
@@ -3058,6 +3026,7 @@ class ZoneThermOverviewCard extends HTMLElement {
         .section-heading {
           display: flex;
           align-items: center;
+          flex-wrap: wrap;
           gap: 8px;
           padding: 0 4px;
           font-size: 16px;
@@ -3075,6 +3044,39 @@ class ZoneThermOverviewCard extends HTMLElement {
           color: #ba68c8;
         }
         .apt-holiday.visible {
+          display: inline-flex;
+        }
+        .apt-mode-badge,
+        .room-diff-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          font-size: 11px;
+          font-weight: 600;
+          line-height: 1.3;
+          white-space: nowrap;
+          background: rgba(212, 132, 42, 0.14);
+          border: 1px solid rgba(212, 132, 42, 0.35);
+          color: #d4842a;
+        }
+        .apt-mode-badge ha-icon,
+        .room-diff-badge ha-icon {
+          --mdc-icon-size: 13px;
+          color: inherit;
+          opacity: 1;
+        }
+        .apt-mode-badge.eco,
+        .room-diff-badge.eco {
+          background: rgba(102, 187, 106, 0.14);
+          border-color: rgba(102, 187, 106, 0.35);
+          color: #66bb6a;
+        }
+        .room-diff-badge {
+          display: none;
+        }
+        .room-diff-badge.visible {
           display: inline-flex;
         }
         .cards-stack {
@@ -3120,17 +3122,84 @@ class ZoneThermOverviewCard extends HTMLElement {
 
   _syncChildrenHass() {
     if (!this._hass) return;
+    const hass = this._hass;
     for (const child of this._childCards) {
-      child.hass = this._hass;
+      child.hass = hass;
     }
     for (const item of this._holidayEls) {
-      const active =
-        this._hass.states?.[item.entityId]?.state === "on";
+      const active = hass.states?.[item.entityId]?.state === "on";
       item.el.classList.toggle("visible", active);
+    }
+    const now = new Date();
+    for (const entry of this._aptModeHeadings) {
+      const { grp, badgeEl, badgeIcon, badgeLabel, diffItems } = entry;
+      const aptHolidayOn = Boolean(
+        grp.holidayEntity && hass.states?.[grp.holidayEntity]?.state === "on"
+      );
+      let aptMode = null;
+      if (aptHolidayOn) {
+        aptMode = "Eco";
+      } else {
+        for (const rm of grp.rooms || []) {
+          const rmSchedMode =
+            rm.room_schedule_mode || rm.card?.room_schedule_mode || "apartment";
+          if (rmSchedMode === "room") continue;
+          const vObj = rm.card?.virtual_valve_entity
+            ? hass.states?.[rm.card.virtual_valve_entity]
+            : null;
+          if (
+            vObj?.attributes?.active_mode &&
+            !vObj.attributes?.holiday_active
+          ) {
+            aptMode = vObj.attributes.active_mode;
+            break;
+          }
+        }
+        if (!aptMode) {
+          aptMode = grp.weeklySchedule
+            ? isComfortAtSchedule(grp.weeklySchedule, now)
+              ? "Comfort"
+              : "Eco"
+            : grp.activeMode || "Comfort";
+        }
+      }
+      const aptIsEco = String(aptMode).toLowerCase() !== "comfort";
+      const normalizedAptMode = aptIsEco ? "Eco" : "Comfort";
+      badgeEl.classList.toggle("eco", aptIsEco);
+      badgeIcon.setAttribute("icon", aptIsEco ? "mdi:leaf" : "mdi:sofa");
+      badgeLabel.textContent = normalizedAptMode;
+
+      for (const diff of diffItems) {
+        const rm = diff.room;
+        const vObj = rm.card?.virtual_valve_entity
+          ? hass.states?.[rm.card.virtual_valve_entity]
+          : null;
+        const vAttrs = vObj?.attributes || {};
+        const rmHoliday = Boolean(
+          vAttrs.holiday_active ||
+            (rm.card?.holiday_entity &&
+              hass.states?.[rm.card.holiday_entity]?.state === "on")
+        );
+        const rawRmMode = rmHoliday
+          ? "Eco"
+          : vAttrs.active_mode ||
+            (rm.card?.weekly_schedule
+              ? isComfortAtSchedule(rm.card.weekly_schedule, now)
+                ? "Comfort"
+                : "Eco"
+              : normalizedAptMode);
+        const rmIsEco = String(rawRmMode).toLowerCase() !== "comfort";
+        const normalizedRmMode = rmIsEco ? "Eco" : "Comfort";
+        const diverges = normalizedRmMode !== normalizedAptMode;
+        diff.el.classList.toggle("visible", diverges);
+        diff.el.classList.toggle("eco", rmIsEco);
+        diff.labelEl.textContent = normalizedRmMode;
+        diff.el.setAttribute("title", `${rm.zone_name}: ${normalizedRmMode}`);
+      }
     }
   }
 
-  _createHeading(icon, text, holidayEntityId = null) {
+  _createHeading(icon, text, holidayEntityId = null, aptGroup = null) {
     const row = document.createElement("div");
     row.className = "section-heading";
 
@@ -3150,6 +3219,42 @@ class ZoneThermOverviewCard extends HTMLElement {
       row.appendChild(holidayIcon);
       this._holidayEls.push({ el: holidayIcon, entityId: holidayEntityId });
     }
+
+    if (aptGroup) {
+      const badgeEl = document.createElement("span");
+      badgeEl.className = "apt-mode-badge";
+      const badgeIcon = document.createElement("ha-icon");
+      badgeIcon.setAttribute("icon", "mdi:sofa");
+      const badgeLabel = document.createElement("span");
+      badgeLabel.textContent = "Comfort";
+      badgeEl.appendChild(badgeIcon);
+      badgeEl.appendChild(badgeLabel);
+      row.appendChild(badgeEl);
+
+      const diffItems = [];
+      for (const rm of aptGroup.rooms || []) {
+        const rmSchedMode =
+          rm.room_schedule_mode || rm.card?.room_schedule_mode || "apartment";
+        if (rmSchedMode !== "room") continue;
+        const diffEl = document.createElement("span");
+        diffEl.className = "room-diff-badge";
+        const diffIcon = document.createElement("ha-icon");
+        diffIcon.setAttribute("icon", rm.card?.icon || rm.icon || "mdi:door");
+        const diffLabel = document.createElement("span");
+        diffEl.appendChild(diffIcon);
+        diffEl.appendChild(diffLabel);
+        row.appendChild(diffEl);
+        diffItems.push({ room: rm, el: diffEl, labelEl: diffLabel });
+      }
+
+      this._aptModeHeadings.push({
+        grp: aptGroup,
+        badgeEl,
+        badgeIcon,
+        badgeLabel,
+        diffItems,
+      });
+    }
     return row;
   }
 
@@ -3162,6 +3267,7 @@ class ZoneThermOverviewCard extends HTMLElement {
     root.innerHTML = "";
     this._childCards = [];
     this._holidayEls = [];
+    this._aptModeHeadings = [];
 
     const cs = isCzech(this._hass);
     if (!this._layout) {
@@ -3206,18 +3312,24 @@ class ZoneThermOverviewCard extends HTMLElement {
 
     for (const apt of apartments) {
       groups.push({
+        isApartment: true,
         name: apt.name,
         icon: apt.icon || "mdi:home",
         holidayEntity: apt.holiday_entity,
+        weeklySchedule: apt.weekly_schedule || null,
+        activeMode: apt.active_mode || null,
         rooms: apt.rooms || [],
       });
     }
 
     if (!filterAptId && (layout.unassigned_rooms || []).length > 0) {
       groups.push({
+        isApartment: false,
         name: cs ? "Ostatní místnosti" : "Other Rooms",
         icon: "mdi:radiator",
         holidayEntity: null,
+        weeklySchedule: null,
+        activeMode: null,
         rooms: layout.unassigned_rooms,
       });
     }
@@ -3237,7 +3349,12 @@ class ZoneThermOverviewCard extends HTMLElement {
 
         if (showHeadings) {
           sec.appendChild(
-            this._createHeading(grp.icon, grp.name, grp.holidayEntity)
+            this._createHeading(
+              grp.icon,
+              grp.name,
+              grp.holidayEntity,
+              grp.isApartment ? grp : null
+            )
           );
         }
 
