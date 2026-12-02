@@ -6633,6 +6633,11 @@ async def test_boiler_cooldown_overrun_maintaining_status_and_window_off_boiler(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("switch.zonetherm_dry_run").attributes["boiler_cooldown_active"] is True
+    assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is False
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["night_lock_active"]
+        is False
+    )
     assert int(hass.states.get("number.kitchen_valve_position").state) + int(
         hass.states.get("number.bedroom_valve_position").state
     ) >= 100
@@ -6643,6 +6648,10 @@ async def test_boiler_cooldown_overrun_maintaining_status_and_window_off_boiler(
     await hass.async_block_till_done()
     assert hass.states.get("switch.zonetherm_dry_run").attributes["boiler_cooldown_active"] is False
     assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is True
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["night_lock_active"]
+        is True
+    )
 
     # 5. Daytime boiler completely off (after cooldown) -> opening window is ignored
     freezer.move_to(datetime(2026, 12, 1, 12, 0, 0, tzinfo=PRAGUE_TZ))
@@ -6661,6 +6670,96 @@ async def test_boiler_cooldown_overrun_maintaining_status_and_window_off_boiler(
     await hass.async_block_till_done()
     assert service_recorder.number_set_calls == []
     assert hass.states.get("number.kitchen_valve_position").state == prev_kitchen
+
+
+async def test_night_lock_skipped_on_holiday_and_synced_on_sensor(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Verify holiday bypasses night lock and virtual_valve night_lock_active matches coordinator."""
+    apartments = [
+        {
+            CONF_APARTMENT_ID: "apt_a",
+            CONF_APARTMENT_NAME: "Apt A",
+            CONF_COMFORT_TARGET: 22.0,
+            CONF_ECO_TARGET: 18.0,
+            CONF_NIGHT_START: "21:00:00",
+            CONF_NIGHT_END: "07:00:00",
+        }
+    ]
+    zones = [
+        {
+            **make_zone("kitchen", "Kitchen", coefficient=1.0, night_loss_rate=0.25),
+            CONF_APARTMENT_ID: "apt_a",
+            CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
+            CONF_NIGHT_LOCK_ENABLED: True,
+        },
+        {
+            **make_zone("bedroom", "Bedroom", coefficient=1.0, night_loss_rate=0.25),
+            CONF_APARTMENT_ID: "apt_a",
+            CONF_TEMP_CONTROL_MODE: TEMP_CONTROL_APARTMENT,
+            CONF_NIGHT_LOCK_ENABLED: True,
+        },
+    ]
+
+    freezer.move_to(datetime(2026, 11, 28, 20, 58, 0, tzinfo=PRAGUE_TZ))
+    setup_initial_states(hass, zones, boiler_on=False, initial_temp=19.0, outdoor_temp=-3.0)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="ZoneTherm",
+        unique_id=DOMAIN,
+        data={
+            CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+            CONF_MODE_ENTITY: TEST_MODE_ENTITY,
+            CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY,
+        },
+        options={CONF_APARTMENTS: apartments, CONF_ZONES: zones},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": "switch.zonetherm_dry_run"}, blocking=True
+    )
+    # Turn ON apartment holiday before 21:00 -> target is Eco (18.0), so 19.0°C needs no heat
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.zonetherm_apt_a_holiday_mode"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    # Cross 21:00 -> holiday must skip night lock completely (valves stay 0%, not pre-warmed for Comfort)
+    freezer.move_to(datetime(2026, 11, 28, 21, 0, 0, tzinfo=PRAGUE_TZ))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is False
+    assert hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["night_lock_active"] is False
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["night_lock_active"] is False
+    assert hass.states.get("number.kitchen_valve_position").state == "0"
+    assert hass.states.get("number.bedroom_valve_position").state == "0"
+
+    # Turn OFF apartment holiday mid-night -> night lock engages & pre-warms
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": "switch.zonetherm_apt_a_holiday_mode"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is True
+    assert hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["night_lock_active"] is True
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["night_lock_active"] is True
+    assert int(hass.states.get("number.kitchen_valve_position").state) >= 25
+
+    # Room-level holiday on bedroom unlocks only bedroom
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.zonetherm_bedroom_holiday_mode"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["night_lock_active"] is False
+    assert hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["night_lock_active"] is True
+    assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is True
+
 
 
 

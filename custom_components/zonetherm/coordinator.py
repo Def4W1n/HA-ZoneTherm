@@ -208,6 +208,7 @@ class ZoneRuntimeState:
     current_temp: float | None = None
     target_temp: float | None = None
     night_lock_enabled: bool = DEFAULT_NIGHT_LOCK_ENABLED
+    night_lock_active: bool = False
     ventilation_mode: str = DEFAULT_VENTILATION_MODE
     window_open: bool = False
     post_ventilation_active: bool = False
@@ -1477,19 +1478,34 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             window_duration_hours(start_m, end_m),
         )
 
+    def _is_zone_holiday_active(self, zone: dict[str, Any]) -> bool:
+        """Return True if apartment, room, or legacy external holiday is active for this zone."""
+        apt_id = zone.get(CONF_APARTMENT_ID)
+        if apt_id and self.apartment_holidays.get(apt_id) is True:
+            return True
+        if (zid := zone.get(CONF_ZONE_ID)) and self.zone_holidays.get(zid) is True:
+            return True
+        return self._read_bool(zone.get(CONF_HOLIDAY_ENTITY)) is True
+
     def is_zone_night_locked(self, zone: dict[str, Any]) -> bool:
         """Return True if this specific zone is currently in its night silent lock."""
+        zid = zone.get(CONF_ZONE_ID)
+        if self.data is not None and zid and zid in self.data.zones:
+            return self.data.zones[zid].night_lock_active
         if not zone.get(CONF_NIGHT_LOCK_ENABLED, DEFAULT_NIGHT_LOCK_ENABLED):
             return False
-        if zid := zone.get(CONF_ZONE_ID):
+        if self._resolve_season_on() is not True:
+            return False
+        if self._is_zone_holiday_active(zone):
+            return False
+        if zid:
+            if zid in self._anti_freeze_zones:
+                return False
             boost_active, _, _, _ = self._resolve_zone_boost(zid, dt_util.utcnow())
-            if boost_active and self._resolve_season_on() is not False:
+            if boost_active:
                 return False
         group_id = zone.get(CONF_APARTMENT_ID) or "__global__"
-        _, _, start_m, end_m, _ = self.get_group_night_window(group_id)
-        return is_minutes_in_window(
-            self._current_minutes_of_day(), start_m, end_m
-        )
+        return group_id in self._night_locked_groups
 
     @property
     def global_data(self) -> dict[str, Any]:
@@ -2039,12 +2055,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         global_mode: str,
     ) -> float:
         """Determine effective zone target temperature (Comfort vs Eco)."""
-        apt_id = zone.get(CONF_APARTMENT_ID)
-        if apt_id and self.apartment_holidays.get(apt_id) is True:
-            return eco_temp
-        if self.zone_holidays.get(zone[CONF_ZONE_ID]) is True:
-            return eco_temp
-        if self._read_bool(zone.get(CONF_HOLIDAY_ENTITY)) is True:
+        if self._is_zone_holiday_active(zone):
             return eco_temp
         if global_mode.lower() == MODE_COMFORT.lower():
             return comfort_temp
@@ -2792,12 +2803,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         boost_remaining_map: dict[str, int] = {}
         boost_until_map: dict[str, datetime | None] = {}
         anti_freeze_map: dict[str, bool] = {}
+        holiday_map: dict[str, bool] = {}
         eff_window_map: dict[str, bool] = {}
         eff_post_vent_map: dict[str, bool] = {}
         self._anti_freeze_zones.intersection_update({z[CONF_ZONE_ID] for z in zones})
 
         for zone in zones:
             zid = zone[CONF_ZONE_ID]
+            holiday_map[zid] = self._is_zone_holiday_active(zone)
             vent_mode = self._get_zone_ventilation_mode(zone)
             vent_modes[zid] = vent_mode
             window_open = self._is_zone_window_open(zone)
@@ -2975,7 +2988,11 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 self._active_cycle_zones.clear()
 
             night_unlock_map = {
-                zid: bool(boost_active_map.get(zid) or anti_freeze_map.get(zid))
+                zid: bool(
+                    boost_active_map.get(zid)
+                    or anti_freeze_map.get(zid)
+                    or holiday_map.get(zid)
+                )
                 for zid in zone_metrics
             }
             pre_cooldown_active, _ = self._resolve_boiler_cooldown(
@@ -3080,7 +3097,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             gid = group_ids[zid]
             current_temp, _, _, target_temp, _, loss_rate = zone_metrics[zid]
 
-            if gid in self._night_locked_groups and zid in self._night_predicted_temps:
+            is_night_locked = (
+                gid in self._night_locked_groups
+                and bool(zone.get(CONF_NIGHT_LOCK_ENABLED, DEFAULT_NIGHT_LOCK_ENABLED))
+                and not boost_active_map.get(zid)
+                and not anti_freeze_map.get(zid)
+                and not holiday_map.get(zid)
+            )
+            if is_night_locked and zid in self._night_predicted_temps:
                 predicted_morning = self._night_predicted_temps[zid]
             elif current_temp is not None:
                 predicted_morning = round(
@@ -3090,13 +3114,6 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 )
             else:
                 predicted_morning = None
-
-            is_night_locked = (
-                gid in self._night_locked_groups
-                and bool(zone.get(CONF_NIGHT_LOCK_ENABLED, DEFAULT_NIGHT_LOCK_ENABLED))
-                and not boost_active_map.get(zid)
-                and not anti_freeze_map.get(zid)
-            )
             zone_planned = final_planned_valves.get(zid, 0)
             is_maintaining = (
                 season_on is True
@@ -3149,6 +3166,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 night_lock_enabled=bool(
                     zone.get(CONF_NIGHT_LOCK_ENABLED, DEFAULT_NIGHT_LOCK_ENABLED)
                 ),
+                night_lock_active=(season_on is True and is_night_locked),
                 ventilation_mode=vent_modes[zid],
                 window_open=window_open_map[zid],
                 post_ventilation_active=post_vent_map[zid],
@@ -3574,6 +3592,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 and z.get(CONF_NIGHT_LOCK_ENABLED, DEFAULT_NIGHT_LOCK_ENABLED)
                 and not boost_active_map.get(z[CONF_ZONE_ID])
             ]
+            if not locked_zones:
+                self._night_locked_groups.discard(gid)
+                continue
             dur_h = group_hours[gid]
             overheat_offset = self.night_overheat_offset
             for zone in locked_zones:
