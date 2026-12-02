@@ -3011,6 +3011,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 post_vent_map=eff_post_vent_map,
                 temp_failed_map=temp_failed_map,
                 boost_active_map=night_unlock_map,
+                hungry_map=hungry_map,
                 outdoor_factor=outdoor_factor,
                 boiler_on=boiler_on,
                 desired_boiler_on=desired_boiler_on,
@@ -3140,12 +3141,16 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     or (
                         boiler_running_final
                         and (
-                            virtual_valves.get(zid, 0) == 0
+                            not hungry_map.get(zid)
                             or (
                                 self.maintenance_valve_position > 0
                                 and zone_planned <= self.maintenance_valve_position
                                 and current_temp is not None
                                 and current_temp >= target_temp - self.delta_on - 1e-9
+                                and not (
+                                    self.delta_off < 0
+                                    and current_temp < target_temp - self.delta_off - 1e-9
+                                )
                             )
                         )
                     )
@@ -3562,6 +3567,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         post_vent_map: dict[str, bool],
         temp_failed_map: dict[str, bool],
         boost_active_map: dict[str, bool],
+        hungry_map: dict[str, bool],
         outdoor_factor: float,
         boiler_on: bool,
         desired_boiler_on: bool,
@@ -3751,6 +3757,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             post_vent_map=post_vent_map,
             temp_failed_map=temp_failed_map,
             boost_active_map=boost_active_map,
+            hungry_map=hungry_map,
             boiler_on=boiler_on,
             desired_boiler_on=desired_boiler_on,
             now_utc=now_utc,
@@ -3767,6 +3774,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         post_vent_map: dict[str, bool],
         temp_failed_map: dict[str, bool],
         boost_active_map: dict[str, bool],
+        hungry_map: dict[str, bool],
         boiler_on: bool,
         desired_boiler_on: bool,
         now_utc: datetime | None = None,
@@ -3857,7 +3865,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     self._day_overheat_closed_zones.discard(zid)
 
                 if (
-                    new_virtual == 0
+                    not hungry_map.get(zid)
                     and current_temp is not None
                     and current_temp >= target_temp - self.delta_off - 1e-9
                 ):
@@ -3998,19 +4006,18 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                             )
                             continue
                         self._day_overheat_closed_zones.discard(zid)
-                    diff = diffs.get(zid)
-                    if diff is not None and diff > 0.0:
+                    if hungry_map.get(zid) and virtual_valves.get(zid, 0) > 0:
                         await self._async_write_zone_valve(
                             zone,
-                            virtual_valves.get(zid, 0),
+                            virtual_valves[zid],
                             planned_valves,
                             now_utc=now,
                         )
                     else:
-                        current_phys = self._current_zone_valve(zone)
                         hold_pos = (
                             self.maintenance_valve_position
-                            if self.maintenance_valve_position > 0 and current_phys > 0
+                            if self.maintenance_valve_position > 0
+                            and current_temp is not None
                             else 0
                         )
                         await self._async_write_zone_valve(

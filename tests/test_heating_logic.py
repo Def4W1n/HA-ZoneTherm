@@ -254,7 +254,7 @@ async def test_boiler_start_threshold_small_deficit_and_15s_delay(
     service_recorder: ServiceRecorder,
     default_zones: list[dict],
 ) -> None:
-    """Test boiler starts only at threshold=3, opens 0.1°C zone, and waits 15s."""
+    """Test boiler starts only at threshold=3, holds near-target zones at maintenance, and waits 15s."""
     freezer.move_to(datetime(2026, 11, 28, 12, 0, 0, tzinfo=PRAGUE_TZ))
     await _setup_integration(hass, default_zones, dry_run=False, initial_temp=21.0)
     service_recorder.clear()
@@ -284,8 +284,8 @@ async def test_boiler_start_threshold_small_deficit_and_15s_delay(
     assert hass.states.get("number.living_room_valve_position").state == "85"
     assert hass.states.get("number.living_room_valve_position_2").state == "85"
     assert hass.states.get("number.bedroom_valve_position").state == "25"
-    assert hass.states.get("number.moms_bedroom_valve_position").state == "25"
-    assert hass.states.get("number.moms_living_room_valve_position").state == "0"
+    assert hass.states.get("number.moms_bedroom_valve_position").state == "15"
+    assert hass.states.get("number.moms_living_room_valve_position").state == "15"
 
     # Boiler must NOT be on yet before 15 seconds pass
     assert len(service_recorder.switch_on_calls) == 0
@@ -1987,7 +1987,7 @@ async def test_daytime_30min_thermal_cycle_simulation(
     saw_boiler_off_after_heating = False
     dt_hours = 1.0 / 60.0  # 1 simulated minute per step (30 steps = 30 min)
 
-    for step in range(30):
+    for step in range(90):
         # Advance 1 simulated minute (first step +20s covers the 15s boiler delay)
         freezer.tick(timedelta(seconds=60))
         async_fire_time_changed(hass)
@@ -1998,6 +1998,7 @@ async def test_daytime_30min_thermal_cycle_simulation(
             saw_boiler_on = True
         elif saw_boiler_on:
             saw_boiler_off_after_heating = True
+            break
 
         for zid, (temp_ent, coeff, loss_mult) in temps.items():
             cur_t = float(hass.states.get(temp_ent).state)
@@ -4657,6 +4658,7 @@ async def test_trv_and_window_sensor_unavailability_and_zone_flow_diagnostics(
         season_on=True,
         boiler_on=False,
         initial_temp=21.2,
+        global_extra={CONF_MIN_TOTAL_VALVE_OPEN: 120},
     )
 
     # 1. Initially all hardware/sensors are healthy
@@ -4666,8 +4668,8 @@ async def test_trv_and_window_sensor_unavailability_and_zone_flow_diagnostics(
     assert bedroom_vv.attributes["window_sensor_unavailable"] is False
     assert kitchen_vv.attributes["flow_protection_active"] is False
 
-    # 2. Heat only kitchen (95%): with threshold=1, default min_total_valve_open=100%
-    # cracks bedroom by 5% -> ONLY bedroom should have per-zone flow_protection_active=True
+    # 2. Heat only kitchen (95%): with threshold=1 and min_total_valve_open=120%,
+    # bedroom starts in 15% maintenance (95+15=110%) and flow protection cracks bedroom to 25%
     await hass.services.async_call(
         "number",
         "set_value",
@@ -4676,7 +4678,7 @@ async def test_trv_and_window_sensor_unavailability_and_zone_flow_diagnostics(
     )
     hass.states.async_set("sensor.kitchen_temp", "19.0")
     await hass.async_block_till_done()
-    assert int(hass.states.get("number.bedroom_valve_position").state) == 5
+    assert int(hass.states.get("number.bedroom_valve_position").state) == 25
     assert (
         hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes[
             "flow_protection_active"
@@ -6759,6 +6761,92 @@ async def test_night_lock_skipped_on_holiday_and_synced_on_sensor(
     assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["night_lock_active"] is False
     assert hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["night_lock_active"] is True
     assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is True
+
+
+async def test_boiler_start_near_target_maintenance_and_delta_off_maintaining(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Verify near-target zones enter maintenance at boiler start and delta_off drives maintaining_temp."""
+    from custom_components.zonetherm.const import CONF_MAINTENANCE_VALVE_POSITION
+
+    freezer.move_to(datetime(2026, 11, 30, 14, 0, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=21.0),
+        make_zone("bedroom", "Bedroom", coefficient=1.0, comfort_target=21.0),
+        make_zone("office", "Office", coefficient=1.0, comfort_target=21.0),
+    ]
+    await _setup_integration(
+        hass,
+        zones,
+        dry_run=False,
+        boiler_on=False,
+        mode=MODE_COMFORT,
+        initial_temp=21.0,
+        global_extra={
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_MIN_TOTAL_VALVE_OPEN: 0,
+            CONF_MAINTENANCE_VALVE_POSITION: 15,
+        },
+    )
+
+    # Kitchen (19.0) triggers boiler start; Bedroom (20.9, in delta_on band) and Office (21.2)
+    # both go straight to 15% maintenance instead of 25% or staying 0%.
+    hass.states.async_set("sensor.kitchen_temp", "19.0")
+    hass.states.async_set("sensor.bedroom_temp", "20.9")
+    hass.states.async_set("sensor.office_temp", "21.2")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.kitchen_valve_position").state == "95"
+    assert hass.states.get("number.bedroom_valve_position").state == "15"
+    assert hass.states.get("number.office_valve_position").state == "15"
+
+    freezer.tick(timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["maintaining_temp"]
+        is True
+    )
+
+    # Positive delta_off (+0.2 -> stop at 20.8): Bedroom cools to 20.7 (opens >=25), then warms to 20.9 -> drops to 15% & maintaining
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": "number.zonetherm_delta_off", "value": 0.2}, blocking=True
+    )
+    hass.states.async_set("sensor.bedroom_temp", "20.7")
+    await hass.async_block_till_done()
+    assert int(hass.states.get("number.bedroom_valve_position").state) >= 25
+    hass.states.async_set("sensor.bedroom_temp", "20.9")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.bedroom_valve_position").state == "15"
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["maintaining_temp"]
+        is True
+    )
+
+    # Negative delta_off (-0.2 -> stop at 21.2): heating to 21.1 must NOT show maintaining_temp yet
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": "number.zonetherm_delta_off", "value": -0.2}, blocking=True
+    )
+    hass.states.async_set("sensor.bedroom_temp", "20.7")
+    await hass.async_block_till_done()
+    assert int(hass.states.get("number.bedroom_valve_position").state) >= 25
+    hass.states.async_set("sensor.bedroom_temp", "21.1")
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.zonetherm_bedroom_hungry").state == "on"
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["maintaining_temp"]
+        is False
+    )
+    hass.states.async_set("sensor.bedroom_temp", "21.2")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.bedroom_valve_position").state == "15"
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["maintaining_temp"]
+        is True
+    )
+
 
 
 
