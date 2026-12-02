@@ -4625,6 +4625,7 @@ async def test_anti_freeze_off_season_and_window_override(
     bedroom_vv = hass.states.get("sensor.zonetherm_bedroom_virtual_valve")
     assert bedroom_vv.attributes["anti_freeze_active"] is True
     assert bedroom_vv.attributes["window_open"] is True
+    assert bedroom_vv.attributes["want_heat"] is True
     assert int(bedroom_vv.state) > 0
     assert hass.states.get("binary_sensor.zonetherm_bedroom_hungry").state == "on"
 
@@ -4807,7 +4808,8 @@ async def test_weekly_schedule_house_30min_transitions_and_overrides(
     await hass.async_block_till_done()
     kv = hass.states.get("sensor.zonetherm_kitchen_virtual_valve")
     assert hass.states.get("switch.zonetherm_kitchen_holiday_mode").state == "on"
-    assert kv.attributes["active_mode"] == MODE_COMFORT
+    assert kv.attributes["holiday_active"] is True
+    assert kv.attributes["active_mode"] == MODE_ECO
     assert float(kv.attributes["target_temp"]) == 17.0
 
 
@@ -6738,7 +6740,12 @@ async def test_night_lock_skipped_on_holiday_and_synced_on_sensor(
     await hass.async_block_till_done()
 
     assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is False
-    assert hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["night_lock_active"] is False
+    kitchen_vv = hass.states.get("sensor.zonetherm_kitchen_virtual_valve")
+    assert kitchen_vv.attributes["night_lock_active"] is False
+    assert kitchen_vv.attributes["holiday_active"] is True
+    assert kitchen_vv.attributes["holiday_scope"] == "apartment"
+    assert kitchen_vv.attributes["active_mode"] == MODE_ECO
+    assert kitchen_vv.attributes["want_heat"] is False
     assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["night_lock_active"] is False
     assert hass.states.get("number.kitchen_valve_position").state == "0"
     assert hass.states.get("number.bedroom_valve_position").state == "0"
@@ -6759,7 +6766,10 @@ async def test_night_lock_skipped_on_holiday_and_synced_on_sensor(
     )
     await hass.async_block_till_done()
     assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["night_lock_active"] is False
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["holiday_active"] is True
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes["holiday_scope"] == "room"
     assert hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["night_lock_active"] is True
+    assert hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["holiday_active"] is False
     assert hass.states.get("switch.zonetherm_dry_run").attributes["night_lock_active"] is True
 
 

@@ -223,6 +223,9 @@ class ZoneRuntimeState:
     boost_until: str | None = None
     boost_indefinite: bool = False
     anti_freeze_active: bool = False
+    holiday_active: bool = False
+    holiday_scope: str | None = None
+    want_heat: bool = False
     active_mode: str = MODE_COMFORT
     learning_samples_loss: int = 0
     learning_samples_heat: int = 0
@@ -1479,14 +1482,22 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             window_duration_hours(start_m, end_m),
         )
 
-    def _is_zone_holiday_active(self, zone: dict[str, Any]) -> bool:
-        """Return True if apartment, room, or legacy external holiday is active for this zone."""
+    def _resolve_zone_holiday_info(
+        self, zone: dict[str, Any]
+    ) -> tuple[bool, str | None]:
+        """Return (holiday_active, scope) where scope is 'apartment' or 'room'."""
         apt_id = zone.get(CONF_APARTMENT_ID)
         if apt_id and self.apartment_holidays.get(apt_id) is True:
-            return True
+            return True, "apartment"
         if (zid := zone.get(CONF_ZONE_ID)) and self.zone_holidays.get(zid) is True:
-            return True
-        return self._read_bool(zone.get(CONF_HOLIDAY_ENTITY)) is True
+            return True, "room"
+        if self._read_bool(zone.get(CONF_HOLIDAY_ENTITY)) is True:
+            return True, "room"
+        return False, None
+
+    def _is_zone_holiday_active(self, zone: dict[str, Any]) -> bool:
+        """Return True if apartment, room, or legacy external holiday is active for this zone."""
+        return self._resolve_zone_holiday_info(zone)[0]
 
     def is_zone_night_locked(self, zone: dict[str, Any]) -> bool:
         """Return True if this specific zone is currently in its night silent lock."""
@@ -2651,6 +2662,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     zid = zone[CONF_ZONE_ID]
                     cur_t, failed = summer_temps[zid]
                     is_frz = summer_freeze[zid]
+                    hol_active, hol_scope = self._resolve_zone_holiday_info(zone)
                     zone_states_frz[zid] = ZoneRuntimeState(
                         zone_id=zid,
                         name=zone[CONF_ZONE_NAME],
@@ -2671,7 +2683,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         window_sensor_unavailable=False,
                         flow_protection_active=zid in self._flow_boosted_zones,
                         anti_freeze_active=is_frz,
-                        active_mode=summer_zone_modes.get(zid, fallback_mode),
+                        holiday_active=hol_active,
+                        holiday_scope=hol_scope,
+                        want_heat=is_frz,
+                        active_mode=(
+                            MODE_ECO
+                            if hol_active
+                            else summer_zone_modes.get(zid, fallback_mode)
+                        ),
                     )
                 await self._async_dispatch_notifications(
                     zone_states=zone_states_frz,
@@ -2724,6 +2743,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 total_open += target_summer_pos * trv_count
                 current_temp, sensor_disconnected = summer_temps[zid]
                 vent_mode = self._get_zone_ventilation_mode(zone)
+                hol_active, hol_scope = self._resolve_zone_holiday_info(zone)
                 zone_states[zid] = ZoneRuntimeState(
                     zone_id=zid,
                     name=zone[CONF_ZONE_NAME],
@@ -2744,7 +2764,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     ),
                     flow_protection_active=False,
                     anti_freeze_active=False,
-                    active_mode=summer_zone_modes.get(zid, fallback_mode),
+                    holiday_active=hol_active,
+                    holiday_scope=hol_scope,
+                    want_heat=False,
+                    active_mode=(
+                        MODE_ECO
+                        if hol_active
+                        else summer_zone_modes.get(zid, fallback_mode)
+                    ),
                 )
                 await self._async_write_zone_valve(
                     zone, target_summer_pos, now_utc=now_utc
@@ -2811,13 +2838,16 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         boost_until_map: dict[str, datetime | None] = {}
         anti_freeze_map: dict[str, bool] = {}
         holiday_map: dict[str, bool] = {}
+        holiday_scope_map: dict[str, str | None] = {}
         eff_window_map: dict[str, bool] = {}
         eff_post_vent_map: dict[str, bool] = {}
         self._anti_freeze_zones.intersection_update({z[CONF_ZONE_ID] for z in zones})
 
         for zone in zones:
             zid = zone[CONF_ZONE_ID]
-            holiday_map[zid] = self._is_zone_holiday_active(zone)
+            hol_active, hol_scope = self._resolve_zone_holiday_info(zone)
+            holiday_map[zid] = hol_active
+            holiday_scope_map[zid] = hol_scope
             vent_mode = self._get_zone_ventilation_mode(zone)
             vent_modes[zid] = vent_mode
             window_open = self._is_zone_window_open(zone)
@@ -3172,6 +3202,17 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 )
             )
 
+            want_heat = bool(
+                anti_freeze_map.get(zid)
+                or (
+                    not temp_failed_map.get(zid)
+                    and not eff_window_map.get(zid)
+                    and not eff_post_vent_map.get(zid)
+                    and not is_maintaining
+                    and hungry_map.get(zid)
+                    and (virtual_valves.get(zid, 0) > 0 or zone_planned > 0)
+                )
+            )
             post_vent_until = post_vent_until_map[zid]
             boost_until = boost_until_map[zid]
             last_learned = self._last_learned_at.get(zid)
@@ -3207,7 +3248,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 ),
                 boost_indefinite=zid in self._zone_boost_indefinite,
                 anti_freeze_active=anti_freeze_map[zid],
-                active_mode=zone_modes.get(zid, global_mode),
+                holiday_active=holiday_map[zid],
+                holiday_scope=holiday_scope_map[zid],
+                want_heat=want_heat,
+                active_mode=(
+                    MODE_ECO
+                    if holiday_map[zid]
+                    else zone_modes.get(zid, global_mode)
+                ),
                 learning_samples_loss=self._learning_samples_loss.get(zid, 0),
                 learning_samples_heat=self._learning_samples_heat.get(zid, 0),
                 last_learned_at=(

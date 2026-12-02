@@ -204,6 +204,15 @@ class ZoneThermVirtualValveSensor(ZoneThermBaseSensor):
             "anti_freeze_active": (
                 zone_state.anti_freeze_active if zone_state is not None else False
             ),
+            "holiday_active": (
+                zone_state.holiday_active if zone_state is not None else False
+            ),
+            "holiday_scope": (
+                zone_state.holiday_scope if zone_state is not None else None
+            ),
+            "want_heat": (
+                zone_state.want_heat if zone_state is not None else False
+            ),
             "active_mode": (
                 zone_state.active_mode if zone_state is not None else MODE_COMFORT
             ),

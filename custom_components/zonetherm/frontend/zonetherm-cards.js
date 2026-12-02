@@ -1707,15 +1707,29 @@ class HeatingPillCard extends HTMLElement {
     const cfg = this._config;
     const hass = this._hass;
 
-    const roomHolidayEnt = deriveZoneHolidayEntity(cfg);
-    const isRoomHoliday =
-      (roomHolidayEnt && hass.states[roomHolidayEnt]?.state === "on") ||
-      (cfg.external_holiday_entity &&
-        hass.states[cfg.external_holiday_entity]?.state === "on");
-    const isAptHoliday =
-      cfg.apt_holiday_entity &&
-      hass.states[cfg.apt_holiday_entity]?.state === "on";
-    const isHoliday = Boolean(isRoomHoliday || isAptHoliday);
+    const virtualValveEntity = cfg.virtual_valve_entity || cfg.virtual_entity;
+    const virtualState = virtualValveEntity
+      ? hass.states[virtualValveEntity]
+      : null;
+    const virtualAttrs = virtualState?.attributes || {};
+    const vReq = readNum(hass, virtualValveEntity, 0);
+
+    const hasBackendHoliday = virtualAttrs.holiday_active !== undefined;
+    const isAptHoliday = hasBackendHoliday
+      ? virtualAttrs.holiday_scope === "apartment"
+      : Boolean(
+          cfg.apt_holiday_entity &&
+            hass.states[cfg.apt_holiday_entity]?.state === "on"
+        );
+    const isHoliday = hasBackendHoliday
+      ? Boolean(virtualAttrs.holiday_active)
+      : Boolean(
+          (cfg.external_holiday_entity &&
+            hass.states[cfg.external_holiday_entity]?.state === "on") ||
+            (deriveZoneHolidayEntity(cfg) &&
+              hass.states[deriveZoneHolidayEntity(cfg)]?.state === "on") ||
+            isAptHoliday
+        );
 
     const roomIconEl = this.shadowRoot.querySelector(".room-icon");
     if (cfg.icon) {
@@ -1736,12 +1750,6 @@ class HeatingPillCard extends HTMLElement {
     const dryRunState = hass.states[dryRunEntity];
     const dryRunOn = dryRunState?.state === "on";
     const dryAttrs = dryRunState?.attributes || {};
-
-    const virtualValveEntity = cfg.virtual_valve_entity || cfg.virtual_entity;
-    const virtualState = virtualValveEntity
-      ? hass.states[virtualValveEntity]
-      : null;
-    const vReq = readNum(hass, virtualValveEntity, 0);
 
     const secondValveEntity = cfg.valve_entity_2 || cfg.valve_right_entity;
     const simValve = virtualState?.attributes?.simulated_valve;
@@ -1765,7 +1773,6 @@ class HeatingPillCard extends HTMLElement {
     valveEl.textContent = `${realText} (${Math.round(vReq)}%)`;
     valveEl.classList.toggle("active", vReq > 0 || vLeft > 0);
 
-    const virtualAttrs = virtualState?.attributes || {};
     const boostActive = Boolean(virtualAttrs.boost_active);
     const boostIndefinite = Boolean(
       boostActive &&
@@ -1801,33 +1808,34 @@ class HeatingPillCard extends HTMLElement {
     const endMinutes = parseTimeMinutes(nightEndStr, 7 * 60);
     const hasCustomSchedule = Boolean(cfg.night_start || cfg.night_end);
 
-    let isNightWindow;
-    if (
-      virtualAttrs.night_lock_active !== undefined &&
-      virtualAttrs.night_lock_enabled !== false
-    ) {
-      isNightWindow = Boolean(virtualAttrs.night_lock_active);
-    } else if (
-      hasCustomSchedule ||
-      virtualAttrs.night_start !== undefined ||
-      virtualAttrs.night_end !== undefined
-    ) {
-      isNightWindow = isMinutesInWindow(nowMinutes, startMinutes, endMinutes);
-    } else if (dryAttrs.night_lock_active !== undefined) {
-      isNightWindow = Boolean(dryAttrs.night_lock_active);
+    let showNightLock;
+    if (virtualAttrs.night_lock_active !== undefined) {
+      showNightLock = Boolean(virtualAttrs.night_lock_active);
     } else {
-      isNightWindow = isMinutesInWindow(nowMinutes, startMinutes, endMinutes);
-    }
+      let isNightWindow;
+      if (
+        hasCustomSchedule ||
+        virtualAttrs.night_start !== undefined ||
+        virtualAttrs.night_end !== undefined
+      ) {
+        isNightWindow = isMinutesInWindow(nowMinutes, startMinutes, endMinutes);
+      } else if (dryAttrs.night_lock_active !== undefined) {
+        isNightWindow = Boolean(dryAttrs.night_lock_active);
+      } else {
+        isNightWindow = isMinutesInWindow(nowMinutes, startMinutes, endMinutes);
+      }
 
-    let roomNightLock = true;
-    if (cfg.night_lock_entity && hass.states[cfg.night_lock_entity]) {
-      roomNightLock = hass.states[cfg.night_lock_entity].state === "on";
-    } else if (virtualAttrs.night_lock_enabled !== undefined) {
-      roomNightLock = Boolean(virtualAttrs.night_lock_enabled);
-    } else if (cfg.night_lock_enabled !== undefined) {
-      roomNightLock = Boolean(cfg.night_lock_enabled);
+      let roomNightLock = true;
+      if (cfg.night_lock_entity && hass.states[cfg.night_lock_entity]) {
+        roomNightLock = hass.states[cfg.night_lock_entity].state === "on";
+      } else if (virtualAttrs.night_lock_enabled !== undefined) {
+        roomNightLock = Boolean(virtualAttrs.night_lock_enabled);
+      } else if (cfg.night_lock_enabled !== undefined) {
+        roomNightLock = Boolean(cfg.night_lock_enabled);
+      }
+      showNightLock = isNightWindow && roomNightLock;
     }
-    lockEl.classList.toggle("visible", isNightWindow && roomNightLock);
+    lockEl.classList.toggle("visible", showNightLock);
 
     // Batteries (1 or 2 TRV batteries + optional thermometer battery)
     const b1 = cfg.battery_entity
@@ -1932,9 +1940,9 @@ class HeatingPillCard extends HTMLElement {
       : readNum(hass, cfg.eco_entity, ecoFallback);
     const antiFreezeActive = Boolean(virtualAttrs.anti_freeze_active);
     const targetRaw =
-      (boostActive || antiFreezeActive) &&
-      Number.isFinite(Number(virtualAttrs.target_temp)) &&
-      virtualAttrs.target_temp !== null
+      virtualAttrs.target_temp !== undefined &&
+      virtualAttrs.target_temp !== null &&
+      Number.isFinite(Number(virtualAttrs.target_temp))
         ? Number(virtualAttrs.target_temp)
         : baseTargetRaw;
     const rawSensorTemp = readNum(hass, cfg.temp_entity, null);
@@ -1978,21 +1986,19 @@ class HeatingPillCard extends HTMLElement {
     const postVentActive = Boolean(virtualAttrs.post_ventilation_active);
     const postVentUntil = virtualAttrs.post_ventilation_until || null;
     const rawMaintaining = Boolean(virtualAttrs.maintaining_temp);
-    const isHeating =
-      !windowOpen &&
-      !postVentActive &&
-      !sensorDisconnected &&
-      !rawMaintaining &&
-      currentRaw !== null &&
-      thresholdTarget !== null &&
-      currentRaw < thresholdTarget &&
-      vReq > 0;
     const isEcoMode = !isComfort;
-    const wantHeat =
-      !sensorDisconnected &&
-      !windowOpen &&
-      !postVentActive &&
-      (antiFreezeActive || isHeating);
+    const hasBackendWantHeat = virtualAttrs.want_heat !== undefined;
+    const wantHeat = hasBackendWantHeat
+      ? Boolean(virtualAttrs.want_heat)
+      : !sensorDisconnected &&
+        !windowOpen &&
+        !postVentActive &&
+        (antiFreezeActive ||
+          (!rawMaintaining &&
+            currentRaw !== null &&
+            thresholdTarget !== null &&
+            currentRaw < thresholdTarget &&
+            vReq > 0));
     const heatingActive = wantHeat && boilerOn;
 
     // Unified mode priority (drives circle border & flame style):
@@ -2206,15 +2212,16 @@ class HeatingPillCard extends HTMLElement {
       );
       flowAlertEl.classList.toggle("visible", flowZoneActive);
     }
-    const maintainingTemp =
-      rawMaintaining &&
-      !heatingActive &&
-      !wantHeat &&
-      !isWindowBlue &&
-      !sensorDisconnected &&
-      !antiFreezeActive &&
-      !flowZoneActive &&
-      stateKind !== "boost";
+    const maintainingTemp = hasBackendWantHeat
+      ? rawMaintaining
+      : rawMaintaining &&
+        !heatingActive &&
+        !wantHeat &&
+        !isWindowBlue &&
+        !sensorDisconnected &&
+        !antiFreezeActive &&
+        !flowZoneActive &&
+        stateKind !== "boost";
     const maintenanceAlertEl = this.shadowRoot.querySelector(
       ".maintenance-alert-icon"
     );
