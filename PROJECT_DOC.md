@@ -5,7 +5,7 @@
 
 ## Tech stack a ověřování
 - **Backend:** Python `>=3.12`, Home Assistant (`http`, `lovelace`, volitelně `recorder` v `after_dependencies`), `voluptuous` (`pyproject.toml`, `manifest.json`).
-- **Frontend:** Čistý ES modul Web Components + Shadow DOM bez build kroku (`custom_components/zonetherm/frontend/zonetherm-cards.js`, aktuálně `FRONTEND_VERSION = "0.34.7"`).
+- **Frontend:** Čistý ES modul Web Components + Shadow DOM bez build kroku (`custom_components/zonetherm/frontend/zonetherm-cards.js`, aktuálně `FRONTEND_VERSION = "0.34.9"`).
 - **Testy a CI:** `.venv/bin/pytest -v` (`pytest-homeassistant-custom-component`, `tests/test_heating_logic.py` – 56 testů), `node --check custom_components/zonetherm/frontend/zonetherm-cards.js`, GitHub Actions (`.github/workflows/validate.yml`, `release.yml`).
 - **Uživatelská dokumentace:** `README.md` (EN), `docs/SETUP_GUIDE_CS.md` (CS), roadmapa v `TODO.md`.
 

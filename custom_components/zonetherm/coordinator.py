@@ -3108,8 +3108,18 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 and not anti_freeze_map.get(zid)
                 and not boost_active_map.get(zid)
                 and zid not in self._flow_boosted_zones
+                and zid not in self._day_overheat_closed_zones
                 and (
-                    (not boiler_running_final and not hungry_map.get(zid))
+                    current_temp is None
+                    or target_temp is None
+                    or current_temp < target_temp + self.day_overheat_offset - 1e-9
+                )
+                and (
+                    (
+                        not boiler_running_final
+                        and self._boiler_cooldown_active
+                        and not hungry_map.get(zid)
+                    )
                     or (
                         boiler_running_final
                         and (

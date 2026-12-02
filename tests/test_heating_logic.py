@@ -1060,7 +1060,7 @@ async def test_frontend_registration_storage_and_yaml_modes(
     matching = [item for item in items if item.get("url") == LOVELACE_RESOURCE_URL]
     assert len(matching) == 1
     assert matching[0]["type"] == "module"
-    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.7"
+    assert LOVELACE_RESOURCE_URL == "/zonetherm/zonetherm-cards.js?v=0.34.9"
 
     from pathlib import Path
 
@@ -1086,6 +1086,10 @@ async def test_frontend_registration_storage_and_yaml_modes(
     assert "secondValveLineD" in js_source
     assert "_openExpandedChart" in js_source
     assert "chart-modal-backdrop" in js_source
+    assert "MDI_RADIATOR_PATH" in js_source
+    assert 'icon="mdi:radiator"' in js_source
+    assert ".status-circle.maintaining svg.status-svg" in js_source
+    assert "thermometer-check" not in js_source
 
     await async_register_frontend(hass)
     items_after = lovelace_data.resources.async_items()
@@ -6613,6 +6617,17 @@ async def test_boiler_cooldown_overrun_maintaining_status_and_window_off_boiler(
     layout = build_dashboard_layout(hass)
     assert layout["boiler_cooldown_active"] is True
 
+    # Warming past day_overheat_offset while boiler is off clears maintaining_temp without closing TRV
+    hass.states.async_set("sensor.kitchen_temp", "21.6")
+    await hass.async_block_till_done()
+    assert hass.states.get("number.kitchen_valve_position").state == "15"
+    assert (
+        hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["maintaining_temp"]
+        is False
+    )
+    hass.states.async_set("sensor.kitchen_temp", "21.0")
+    await hass.async_block_till_done()
+
     # 3. Crossing 21:00 during active cooldown defers night-lock closing to protect pump flow
     freezer.move_to(datetime(2026, 11, 30, 21, 0, 0, tzinfo=PRAGUE_TZ))
     async_fire_time_changed(hass)
@@ -6636,6 +6651,10 @@ async def test_boiler_cooldown_overrun_maintaining_status_and_window_off_boiler(
     hass.states.async_set("sensor.bedroom_temp", "21.0")
     hass.states.async_set("sensor.kitchen_temp", "21.0")
     await hass.async_block_till_done()
+    assert (
+        hass.states.get("sensor.zonetherm_kitchen_virtual_valve").attributes["maintaining_temp"]
+        is False
+    )
     prev_kitchen = hass.states.get("number.kitchen_valve_position").state
     service_recorder.clear()
     hass.states.async_set("binary_sensor.kitchen_win", "on")

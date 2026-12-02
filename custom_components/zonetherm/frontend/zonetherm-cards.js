@@ -924,6 +924,9 @@ const MDI_FIRE_PATH =
 const SMALL_FLAME_PATH =
   "M12 5.2 C12 5.2 16.6 10.1 16.6 14.4 C16.6 17.2 14.6 19.3 12 19.3 C9.4 19.3 7.4 17.2 7.4 14.4 C7.4 10.1 12 5.2 12 5.2 Z M12 11.4 C12 11.4 10.1 13.7 10.1 15.2 C10.1 16.4 10.95 17.3 12 17.3 C13.05 17.3 13.9 16.4 13.9 15.2 C13.9 13.7 12 11.4 12 11.4 Z";
 
+const MDI_RADIATOR_PATH =
+  "M7.95,3L6.53,5.19L7.95,7.4H7.94L5.95,10.5L4.22,9.6L5.64,7.39L4.22,5.19L6.22,2.09L7.95,3M13.95,2.89L12.53,5.1L13.95,7.3L13.94,7.31L11.95,10.4L10.22,9.5L11.64,7.3L10.22,5.1L12.22,2L13.95,2.89M20,2.89L18.56,5.1L20,7.3V7.31L18,10.4L16.25,9.5L17.67,7.3L16.25,5.1L18.25,2L20,2.89M2,22V14A2,2 0 0,1 4,12H20A2,2 0 0,1 22,14V22H20V20H4V22H2M6,14A1,1 0 0,0 5,15V17A1,1 0 0,0 6,18A1,1 0 0,0 7,17V15A1,1 0 0,0 6,14M10,14A1,1 0 0,0 9,15V17A1,1 0 0,0 10,18A1,1 0 0,0 11,17V15A1,1 0 0,0 10,14M14,14A1,1 0 0,0 13,15V17A1,1 0 0,0 14,18A1,1 0 0,0 15,17V15A1,1 0 0,0 14,14M18,14A1,1 0 0,0 17,15V17A1,1 0 0,0 18,18A1,1 0 0,0 19,17V15A1,1 0 0,0 18,14Z";
+
 let _flameMaskCounter = 0;
 
 class HeatingPillCard extends HTMLElement {
@@ -1282,7 +1285,7 @@ class HeatingPillCard extends HTMLElement {
         }
         .maintenance-alert-icon {
           display: none;
-          color: #4db6ac;
+          color: #ff9800;
           --mdc-icon-size: 15px;
         }
         .maintenance-alert-icon.visible {
@@ -1564,6 +1567,13 @@ class HeatingPillCard extends HTMLElement {
         .status-circle.boiler-on.want-heat svg.status-svg {
           color: #ffffff;
         }
+        .status-circle.maintaining svg.status-svg,
+        .status-circle[class*="mode-"].boiler-on.maintaining svg.status-svg {
+          display: block;
+          width: 24px;
+          height: 24px;
+          color: #ff9800;
+        }
       </style>
       <div class="pill-card" role="button" tabindex="0">
         <div class="left-col">
@@ -1642,7 +1652,7 @@ class HeatingPillCard extends HTMLElement {
               ></ha-icon>
               <ha-icon
                 class="maintenance-alert-icon"
-                icon="mdi:thermometer-check"
+                icon="mdi:radiator"
                 title="Maintaining temperature"
               ></ha-icon>
             </div>
@@ -1967,10 +1977,12 @@ class HeatingPillCard extends HTMLElement {
     const windowOpen = Boolean(virtualAttrs.window_open);
     const postVentActive = Boolean(virtualAttrs.post_ventilation_active);
     const postVentUntil = virtualAttrs.post_ventilation_until || null;
+    const rawMaintaining = Boolean(virtualAttrs.maintaining_temp);
     const isHeating =
       !windowOpen &&
       !postVentActive &&
       !sensorDisconnected &&
+      !rawMaintaining &&
       currentRaw !== null &&
       thresholdTarget !== null &&
       currentRaw < thresholdTarget &&
@@ -2195,8 +2207,9 @@ class HeatingPillCard extends HTMLElement {
       flowAlertEl.classList.toggle("visible", flowZoneActive);
     }
     const maintainingTemp =
-      Boolean(virtualAttrs.maintaining_temp) &&
+      rawMaintaining &&
       !heatingActive &&
+      !wantHeat &&
       !isWindowBlue &&
       !sensorDisconnected &&
       !antiFreezeActive &&
@@ -2260,22 +2273,38 @@ class HeatingPillCard extends HTMLElement {
     );
     circleEl.classList.toggle("mode-anti-freeze", circleMode === "anti_freeze");
     circleEl.classList.toggle("mode-sensor", circleMode === "sensor");
+    const showMaintainingInCircle = maintainingTemp && !isFlameOffMode;
     circleEl.classList.toggle("want-heat", wantHeat);
     circleEl.classList.toggle("boiler-on", boilerOn);
+    circleEl.classList.toggle("maintaining", showMaintainingInCircle);
     circleEl.classList.toggle("flame-off", isFlameOffMode);
-    circleEl.classList.toggle("flame-small", isSmallFlameMode);
-    circleEl.classList.toggle("flame-normal", circleMode === "comfort");
-    circleEl.classList.toggle("flame-large", circleMode === "boost");
+    circleEl.classList.toggle("flame-maintaining", showMaintainingInCircle);
+    circleEl.classList.toggle(
+      "flame-small",
+      !showMaintainingInCircle && isSmallFlameMode
+    );
+    circleEl.classList.toggle(
+      "flame-normal",
+      !showMaintainingInCircle && circleMode === "comfort"
+    );
+    circleEl.classList.toggle(
+      "flame-large",
+      !showMaintainingInCircle && circleMode === "boost"
+    );
     const flameVariant = isFlameOffMode
       ? "off"
-      : isSmallFlameMode
-        ? "small"
-        : circleMode === "boost"
-          ? "large"
-          : "normal";
+      : showMaintainingInCircle
+        ? "maintaining"
+        : isSmallFlameMode
+          ? "small"
+          : circleMode === "boost"
+            ? "large"
+            : "normal";
     if (statusSvgEl && this._lastFlameVariant !== flameVariant) {
       this._lastFlameVariant = flameVariant;
-      if (flameVariant === "small") {
+      if (flameVariant === "maintaining") {
+        statusSvgEl.innerHTML = `<path d="${MDI_RADIATOR_PATH}" fill="currentColor" />`;
+      } else if (flameVariant === "small") {
         statusSvgEl.innerHTML = `<path d="${SMALL_FLAME_PATH}" fill="currentColor" fill-rule="evenodd" />`;
       } else if (flameVariant === "off") {
         statusSvgEl.innerHTML = `<defs><mask id="${this._offMaskId}"><rect width="24" height="24" fill="white" /><line x1="20.2" y1="4.2" x2="3.8" y2="20.6" stroke="black" stroke-width="4.0" stroke-linecap="round" /></mask></defs><path d="${MDI_FIRE_PATH}" fill="currentColor" mask="url(#${this._offMaskId})" /><line x1="20.0" y1="4.4" x2="4.0" y2="20.4" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />`;
@@ -2312,7 +2341,7 @@ class HeatingPillCard extends HTMLElement {
             ? isCzech(hass)
               ? "Po větrání – čekání na ustálení teploty"
               : "Post-ventilation settling delay"
-            : wantHeat || boostActive || stateKind === "holiday"
+            : wantHeat || maintainingTemp || boostActive || stateKind === "holiday"
               ? `${
                   wantHeat
                     ? isCzech(hass)
@@ -2322,8 +2351,12 @@ class HeatingPillCard extends HTMLElement {
                       : boilerOn
                         ? "Heating active"
                         : "Room requests heat (boiler idle)"
-                    : ""
-                }${wantHeat ? " • " : ""}${boostHint}`
+                    : maintainingTemp
+                      ? isCzech(hass)
+                        ? `Udržování teploty (${vLeft}%)`
+                        : `Maintaining temperature (${vLeft}%)`
+                      : ""
+                }${wantHeat || maintainingTemp ? " • " : ""}${boostHint}`
               : boostHint
     );
   }
