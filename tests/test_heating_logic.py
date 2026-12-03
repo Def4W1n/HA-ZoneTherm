@@ -7083,10 +7083,60 @@ async def test_flow_safeguard_preserves_desired_and_respects_night_lock(
     assert hass.states.get("number.locked_b_valve_position").state == "25"
 
 
+async def test_target_temp_sensor_and_hourly_force_update(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Verify dedicated target_temp sensor updates immediately on changes and emits hourly keepalive points."""
+    from homeassistant.const import EVENT_STATE_CHANGED
 
+    freezer.move_to(datetime(2026, 11, 30, 12, 0, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=21.5, eco_target=18.0),
+    ]
+    entry = await _setup_integration(
+        hass,
+        zones,
+        dry_run=True,
+        season_on=True,
+        mode=MODE_COMFORT,
+        initial_temp=20.0,
+    )
 
+    state = hass.states.get("sensor.zonetherm_kitchen_target_temp")
+    assert state is not None
+    assert state.state == "21.5"
+    assert state.attributes["device_class"] == "temperature"
+    assert state.attributes["unit_of_measurement"] == "°C"
+    assert state.attributes["active_mode"] == MODE_COMFORT
 
+    events: list = []
+    unsub = hass.bus.async_listen(
+        EVENT_STATE_CHANGED,
+        lambda ev: events.append(ev)
+        if ev.data.get("entity_id") == "sensor.zonetherm_kitchen_target_temp"
+        else None,
+    )
+    try:
+        # Regular 3-min tick with unchanged target must NOT emit a state_changed event
+        events.clear()
+        freezer.tick(timedelta(minutes=3))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert len(events) == 0
 
+        # Hourly keepalive MUST emit a state_changed event even though target_temp is still 21.5
+        freezer.tick(timedelta(minutes=57))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert len(events) == 1
+        assert events[0].data["new_state"].state == "21.5"
 
-
-
+        # Switching to Eco updates target_temp immediately
+        events.clear()
+        await async_set_zone_mode(hass, entry, MODE_ECO)
+        assert hass.states.get("sensor.zonetherm_kitchen_target_temp").state == "18.0"
+        assert len(events) >= 1
+    finally:
+        unsub()

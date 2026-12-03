@@ -826,6 +826,9 @@
       },
       "predicted_morning_temp": {
         "name": "Predicted Morning Temperature"
+      },
+      "target_temp": {
+        "name": "Target Temperature"
       }
     },
     "binary_sensor": {

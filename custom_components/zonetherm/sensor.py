@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -10,9 +11,10 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import ZoneThermConfigEntry
@@ -56,6 +58,9 @@ async def async_setup_entry(
                 zone=zone,
             ),
             ZoneThermPredictedMorningTempSensor(
+                coordinator, entry, zone_id, zone_name
+            ),
+            ZoneThermTargetTempSensor(
                 coordinator, entry, zone_id, zone_name
             ),
         ]
@@ -273,4 +278,72 @@ class ZoneThermPredictedMorningTempSensor(ZoneThermBaseSensor):
         return {
             "avg_night_outdoor_temp": self.coordinator.data.avg_night_outdoor_temp,
             "outdoor_factor": round(self.coordinator.data.outdoor_factor, 3),
+        }
+
+
+class ZoneThermTargetTempSensor(ZoneThermBaseSensor):
+    """Sensor exposing the active effective target temperature for the zone."""
+
+    _attr_translation_key = "target_temp"
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+    _attr_icon = "mdi:thermostat"
+
+    def __init__(
+        self,
+        coordinator: ZoneThermCoordinator,
+        entry: ZoneThermConfigEntry,
+        zone_id: str,
+        zone_name: str,
+    ) -> None:
+        """Initialize the active target temperature sensor."""
+        super().__init__(coordinator, entry, zone_id, zone_name)
+        self._attr_unique_id = f"{entry.entry_id}_{zone_id}_target_temp"
+        self.entity_id = f"sensor.zonetherm_{zone_id}_target_temp"
+
+    async def async_added_to_hass(self) -> None:
+        """Register hourly forced write so Grafana/InfluxDB always has in-window points."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass,
+                self._async_hourly_force_write,
+                timedelta(hours=1),
+            )
+        )
+
+    @callback
+    def _async_hourly_force_write(self, _now: datetime) -> None:
+        """Emit an hourly state_changed update even when target temperature is steady."""
+        self._attr_force_update = True
+        try:
+            self.async_write_ha_state()
+        finally:
+            self._attr_force_update = False
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the active effective target temperature in °C."""
+        if not self.coordinator.data:
+            return None
+        zone_state = self.coordinator.data.zones.get(self._zone_id)
+        if zone_state is None or zone_state.target_temp is None:
+            return None
+        return round(float(zone_state.target_temp), 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose active mode and override flags affecting the target temperature."""
+        if not self.coordinator.data:
+            return {}
+        zone_state = self.coordinator.data.zones.get(self._zone_id)
+        if zone_state is None:
+            return {}
+        return {
+            "active_mode": zone_state.active_mode,
+            "boost_active": zone_state.boost_active,
+            "holiday_active": zone_state.holiday_active,
+            "anti_freeze_active": zone_state.anti_freeze_active,
         }

@@ -6,7 +6,7 @@
 ## Tech stack a ověřování
 - **Backend:** Python `>=3.12`, Home Assistant (`http`, `lovelace`, volitelně `recorder` v `after_dependencies`), `voluptuous` (`pyproject.toml`, `manifest.json`).
 - **Frontend:** Čistý ES modul Web Components + Shadow DOM bez build kroku (`custom_components/zonetherm/frontend/zonetherm-cards.js`, aktuálně `FRONTEND_VERSION = "0.34.9"`).
-- **Testy a CI:** `.venv/bin/pytest -v` (`pytest-homeassistant-custom-component`, `tests/test_heating_logic.py` – 59 testů), `node --check custom_components/zonetherm/frontend/zonetherm-cards.js`, GitHub Actions (`.github/workflows/validate.yml`, `release.yml`).
+- **Testy a CI:** `.venv/bin/pytest -v` (`pytest-homeassistant-custom-component`, `tests/test_heating_logic.py` – 60 testů), `node --check custom_components/zonetherm/frontend/zonetherm-cards.js`, GitHub Actions (`.github/workflows/validate.yml`, `release.yml`).
 - **Uživatelská dokumentace:** `README.md` (EN), `docs/SETUP_GUIDE_CS.md` (CS), roadmapa v `TODO.md`.
 
 ## Struktura složek a hlavních souborů
@@ -38,5 +38,5 @@ tests/
 ## Hlavní datové modely a entity
 - **`HeatingData`** (`coordinator.py`): `zones`, `avg_night_outdoor_temp`, `outdoor_factor`, `boiler_hold_reason`, `boiler_hold_remaining_seconds`, `boiler_cooldown_active`, `boiler_cooldown_remaining_seconds`, `boiler_unavailable`, `flow_protection_active`, `total_valve_open_percent`, `auto_learn_enabled`, `anti_freeze_active`, `house_mode`.
 - **`ZoneRuntimeState`** (`coordinator.py`): `zone_id`, `name`, `virtual_valve`, `hungry`, `predicted_morning_temp`, `current_temp`, `target_temp`, `night_lock_enabled`, `night_lock_active`, `ventilation_mode`, `window_open`, `post_ventilation_active`, `post_ventilation_until`, `sensor_disconnected`, `trv_unavailable`, `window_sensor_unavailable`, `flow_protection_active`, `maintaining_temp`, `boost_active`, `boost_remaining_minutes`, `boost_until`, `boost_indefinite`, `anti_freeze_active`, `holiday_active`, `holiday_scope`, `want_heat`, `active_mode`, `learning_samples_loss`, `learning_samples_heat`, `last_learned_at`.
-- **Vystavené HA entity:** `sensor.zonetherm_<zone>_virtual_valve`, `sensor.zonetherm_<zone>_predicted_morning_temp`, `binary_sensor.zonetherm_<zone>_hungry`, `button.zonetherm_<zone>_boost`, `switch.zonetherm_dry_run`, `switch.zonetherm_heating_season`, `switch.zonetherm_<id>_holiday_mode`, `number.zonetherm_*`.
+- **Vystavené HA entity:** `sensor.zonetherm_<zone>_virtual_valve`, `sensor.zonetherm_<zone>_predicted_morning_temp`, `sensor.zonetherm_<zone>_target_temp` (s hodinovým `force_update` zápisem pro Grafanu/InfluxDB), `binary_sensor.zonetherm_<zone>_hungry`, `button.zonetherm_<zone>_boost`, `switch.zonetherm_dry_run`, `switch.zonetherm_heating_season`, `switch.zonetherm_<id>_holiday_mode`, `number.zonetherm_*`.
 - **Lovelace karty:** `custom:zonetherm-overview-card` (v záhlaví každého bytu informační odznak `Comfort/Eco` + ikony místností s vlastním rozvrhem při odchylce), `custom:zonetherm-header-card` (bez celodomovního `Comfort/Eco` ukazatele), `custom:zonetherm-pill-card`, `custom:heating-schedule-card` (napojené na WebSocket `zonetherm/dashboard_config`).

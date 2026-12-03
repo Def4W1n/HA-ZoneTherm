@@ -822,6 +822,9 @@
       },
       "predicted_morning_temp": {
         "name": "Odhadovaná ranní teplota"
+      },
+      "target_temp": {
+        "name": "Cílová teplota"
       }
     },
     "binary_sensor": {

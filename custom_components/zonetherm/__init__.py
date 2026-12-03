@@ -544,6 +544,7 @@ def _cleanup_stale_registry_entries(
             {
                 f"{entry.entry_id}_{zone_id}_virtual_valve",
                 f"{entry.entry_id}_{zone_id}_predicted_morning_temp",
+                f"{entry.entry_id}_{zone_id}_target_temp",
                 f"{entry.entry_id}_{zone_id}_coefficient",
                 f"{entry.entry_id}_{zone_id}_night_loss_rate",
                 f"{entry.entry_id}_{zone_id}_hungry",
