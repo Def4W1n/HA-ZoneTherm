@@ -2366,6 +2366,7 @@ const HEADER_CARD_SCHEMA = [
   { name: "title", selector: { text: {} } },
   { name: "boiler_entity", selector: { entity: { domain: "switch" } } },
   { name: "season_entity", selector: { entity: { domain: "input_boolean" } } },
+  { name: "outdoor_temp_entity", selector: { entity: { domain: "sensor" } } },
   { name: "dry_run_entity", selector: { entity: { domain: "switch" } } },
   { name: "popup_hash", selector: { text: {} } },
 ];
@@ -2374,6 +2375,7 @@ const HEADER_EDITOR_LABELS = {
   title: "Header Title",
   boiler_entity: "Boiler / Heating Switch",
   season_entity: "Heating Season Toggle (Optional)",
+  outdoor_temp_entity: "Outdoor Temperature Sensor (Optional)",
   dry_run_entity: "Simulation Mode Switch (Dry Run)",
   popup_hash: "Tap Navigation Hash (e.g., #heating-settings)",
 };
@@ -2441,6 +2443,10 @@ class HeatingHeaderCard extends HTMLElement {
       dry_run_entity: DEFAULT_DRY_RUN_ENTITY,
     };
     if (dryAttrs.season_entity) stub.season_entity = dryAttrs.season_entity;
+    if (dryAttrs.outdoor_temp_entity) {
+      stub.outdoor_temp_entity = dryAttrs.outdoor_temp_entity;
+    }
+    if (dryAttrs.weather_entity) stub.weather_entity = dryAttrs.weather_entity;
     return stub;
   }
 
@@ -2491,7 +2497,7 @@ class HeatingHeaderCard extends HTMLElement {
           align-items: center;
           justify-content: space-between;
           gap: 12px;
-          min-height: 76px;
+          min-height: 66px;
           padding: 10px 16px;
           background: #1e1e1e;
           border-radius: 22px;
@@ -2500,19 +2506,38 @@ class HeatingHeaderCard extends HTMLElement {
           color: #f2f2f2;
           cursor: pointer;
           user-select: none;
-          transition: border-color 0.25s ease, box-shadow 0.25s ease;
+          transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+        }
+        .header-card:hover {
+          border-color: rgba(255, 255, 255, 0.14);
         }
         .header-card.boiler-on {
-          border-color: #d4842a;
+          border-color: rgba(212, 132, 42, 0.72);
+          background: linear-gradient(135deg, #2b1e10 0%, #1e1e1e 65%);
           box-shadow: 0 0 14px rgba(212, 132, 42, 0.35);
         }
+        .header-card.boiler-on:hover {
+          border-color: #ff9800;
+        }
+        .header-card.summer {
+          border-color: rgba(255, 183, 77, 0.25);
+          background: linear-gradient(135deg, #2b2416 0%, #1e1e1e 65%);
+        }
         .header-card.anti-freeze {
-          border-color: #4dd0e1;
+          border-color: rgba(77, 208, 225, 0.78);
+          background: linear-gradient(135deg, #122c33 0%, #1e1e1e 65%);
           box-shadow: 0 0 14px rgba(77, 208, 225, 0.35);
         }
+        .header-card.anti-freeze:hover {
+          border-color: #4dd0e1;
+        }
         .header-card.boiler-unavailable {
-          border-color: #ff5252;
+          border-color: rgba(255, 82, 82, 0.72);
+          background: linear-gradient(135deg, #2b1818 0%, #1e1e1e 65%);
           box-shadow: 0 0 14px rgba(255, 82, 82, 0.35);
+        }
+        .header-card.boiler-unavailable:hover {
+          border-color: #ff5252;
         }
         .left-group {
           display: flex;
@@ -2535,6 +2560,10 @@ class HeatingHeaderCard extends HTMLElement {
         .header-card.boiler-on .flame-circle {
           background: #966126;
           color: #ffffff;
+        }
+        .header-card.summer .flame-circle {
+          background: #2a2a2a;
+          color: #ffb74d;
         }
         .header-card.anti-freeze .flame-circle {
           background: #13343d;
@@ -2560,13 +2589,48 @@ class HeatingHeaderCard extends HTMLElement {
           overflow: hidden;
           text-overflow: ellipsis;
         }
+        .main-time {
+          font-weight: 400;
+          color: #9e9e9e;
+        }
+        .header-card.boiler-on .main-status {
+          color: #ffe2bd;
+        }
+        .header-card.boiler-on .main-time {
+          color: #d4842a;
+        }
+        .header-card.summer .main-status {
+          color: #ffe0b2;
+        }
+        .header-card.anti-freeze .main-status {
+          color: #80deea;
+        }
+        .header-card.anti-freeze .main-time {
+          color: #4dd0e1;
+        }
+        .header-card.boiler-unavailable .main-status {
+          color: #ff8a8a;
+        }
+        .header-card.boiler-unavailable .main-time {
+          color: #ff5252;
+        }
         .duration {
+          display: none;
           font-size: 12px;
           color: #9e9e9e;
           margin-top: 2px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .duration.visible {
+          display: block;
         }
         .header-card.boiler-on .duration {
           color: #d4842a;
+        }
+        .header-card.summer .duration {
+          color: #ffb74d;
         }
         .header-card.anti-freeze .duration {
           color: #4dd0e1;
@@ -2594,21 +2658,24 @@ class HeatingHeaderCard extends HTMLElement {
         .dry-run-badge.visible {
           display: inline-flex;
         }
-        .season-bubble {
-          width: 34px;
-          height: 34px;
-          border-radius: 50%;
-          background: #2a2a2a;
-          display: flex;
+        .outdoor-pill {
+          display: none;
           align-items: center;
-          justify-content: center;
-          color: #64b5f6;
+          gap: 4px;
+          padding: 5px 10px;
+          border-radius: 999px;
+          background: #282828;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          color: #d0d0d0;
+          font-size: 12px;
+          font-weight: 500;
         }
-        .season-bubble.summer {
-          color: #ffb74d;
+        .outdoor-pill.visible {
+          display: inline-flex;
         }
-        .season-bubble ha-icon {
-          --mdc-icon-size: 18px;
+        .outdoor-pill ha-icon {
+          --mdc-icon-size: 14px;
+          color: #9e9e9e;
         }
       </style>
       <div class="header-card" role="button" tabindex="0">
@@ -2617,14 +2684,15 @@ class HeatingHeaderCard extends HTMLElement {
             <ha-icon icon="mdi:fire"></ha-icon>
           </div>
           <div class="title-stack">
-            <span class="title"></span>
+            <span class="title"><span class="main-status"></span><span class="main-time"></span></span>
             <span class="duration"></span>
           </div>
         </div>
         <div class="right-group">
           <span class="dry-run-badge">SIMULATION</span>
-          <span class="season-bubble">
-            <ha-icon class="season-icon" icon="mdi:snowflake"></ha-icon>
+          <span class="outdoor-pill">
+            <ha-icon icon="mdi:thermometer"></ha-icon>
+            <span class="outdoor-val"></span>
           </span>
         </div>
       </div>
@@ -2655,10 +2723,10 @@ class HeatingHeaderCard extends HTMLElement {
     if (totalMinutes < 1) return "< 1 min";
     const hours = Math.floor(totalMinutes / 60);
     const mins = totalMinutes % 60;
-    if (cs) {
-      return hours > 0 ? `${hours} h ${mins} min` : `${mins} min`;
+    if (hours > 0) {
+      return cs ? `${hours} h ${mins} min` : `${hours} h ${mins} m`;
     }
-    return `${hours} h ${mins} m`;
+    return cs ? `${mins} min` : `${mins} m`;
   }
 
   _update() {
@@ -2671,6 +2739,9 @@ class HeatingHeaderCard extends HTMLElement {
 
     const boilerEntity = cfg.boiler_entity || dryAttrs.boiler_entity;
     const seasonEntity = cfg.season_entity || dryAttrs.season_entity;
+    const seasonOn = seasonEntity
+      ? hass.states[seasonEntity]?.state === "on"
+      : true;
 
     const dryRunStateObj = hass.states[dryRunEntity];
     const dryRunOn = dryRunStateObj?.state === "on";
@@ -2684,134 +2755,98 @@ class HeatingHeaderCard extends HTMLElement {
     const boilerOn = dryRunOn
       ? Boolean(dryAttrs.simulated_boiler_on)
       : boilerStateObj?.state === "on";
+    const antiFreezeActive = Boolean(
+      dryAttrs.anti_freeze_active ?? cfg.anti_freeze_active
+    );
+    const antiSeizeActive = Boolean(
+      dryAttrs.anti_seize_active ?? cfg.anti_seize_active
+    );
+    const summerMode =
+      !seasonOn && !boilerUnavailable && !antiFreezeActive && !boilerOn;
 
     const cardEl = this.shadowRoot.querySelector(".header-card");
-    cardEl.classList.toggle("boiler-on", boilerOn);
+    cardEl.classList.toggle(
+      "boiler-on",
+      boilerOn && !boilerUnavailable && !antiFreezeActive
+    );
     cardEl.classList.toggle("boiler-unavailable", boilerUnavailable);
-
-    this.shadowRoot.querySelector(".title").textContent =
-      cfg.title || (cs ? "Vytápění" : "Heating");
+    cardEl.classList.toggle(
+      "anti-freeze",
+      antiFreezeActive && !boilerUnavailable
+    );
+    cardEl.classList.toggle("summer", summerMode);
 
     const changedSince = dryRunOn
       ? dryAttrs.simulated_boiler_last_changed || dryRunStateObj?.last_changed
       : boilerStateObj?.last_changed;
     const durationText = this._formatDuration(changedSince, cs);
-    let baseDuration = dryRunOn
-      ? cs
-        ? boilerOn
-          ? `Simulace topí ${durationText}`
-          : `Simulace vypnuta ${durationText}`
-        : boilerOn
-          ? `Simulating heat for ${durationText}`
-          : `Simulation idle for ${durationText}`
-      : boilerUnavailable
-        ? cs
-          ? `Kotel nedostupný (${durationText})`
-          : `Boiler unavailable (${durationText})`
-        : cs
-          ? boilerOn
-            ? `Topí ${durationText}`
-            : `Vypnuto ${durationText}`
-          : boilerOn
-            ? `Heating for ${durationText}`
-            : `Idle for ${durationText}`;
 
-    const hints = [];
-    if (boilerUnavailable && dryRunOn) {
-      hints.push(cs ? "Kotel nedostupný" : "Boiler unavailable");
+    let mainStatus = cs ? "Vypnuto" : "Idle";
+    let mainTime = ` · ${durationText}`;
+    let subText = "";
+    let flameIcon = "mdi:fire";
+
+    if (boilerUnavailable) {
+      mainStatus = cs ? "Kotel nedostupný" : "Boiler unavailable";
+      subText = cs ? "Entita kotle neodpovídá" : "Boiler entity unavailable";
+      flameIcon = "mdi:fire-off";
+    } else if (antiFreezeActive) {
+      mainStatus = cs ? "Ochrana proti mrazu" : "Anti-freeze";
+      flameIcon = "mdi:snowflake-alert";
+    } else if (summerMode) {
+      mainStatus = cs ? "Letní režim" : "Summer mode";
+      mainTime = "";
+      flameIcon = "mdi:white-balance-sunny";
+      if (antiSeizeActive) {
+        subText = cs
+          ? "Protočení ventilů proti zatuhnutí"
+          : "Anti-seize valve exercise";
+      }
+    } else if (boilerOn) {
+      mainStatus = cs ? "Topí" : "Heating";
     }
-    const holdReason = dryAttrs.boiler_hold_reason || cfg.boiler_hold_reason;
-    const holdRemSec = Number(
-      dryAttrs.boiler_hold_remaining_seconds ??
-        cfg.boiler_hold_remaining_seconds ??
-        0
-    );
-    const holdMins = holdRemSec > 0 ? ` (${Math.ceil(holdRemSec / 60)} min)` : "";
-    if (holdReason === "min_run_active") {
-      hints.push(cs ? `Min. běh kotle${holdMins}` : `Min. run hold${holdMins}`);
-    } else if (holdReason === "min_off_active") {
-      hints.push(cs ? `Pauza kotle${holdMins}` : `Cooldown hold${holdMins}`);
-    }
-    const cooldownActive = Boolean(
-      dryAttrs.boiler_cooldown_active ?? cfg.boiler_cooldown_active
-    );
-    const cooldownRemSec = Number(
-      dryAttrs.boiler_cooldown_remaining_seconds ??
-        cfg.boiler_cooldown_remaining_seconds ??
-        0
-    );
-    const cooldownMins =
-      cooldownRemSec > 0 ? ` (${Math.ceil(cooldownRemSec / 60)} min)` : "";
-    if (cooldownActive && !boilerOn) {
-      hints.push(
-        cs ? `Doběh kotle${cooldownMins}` : `Boiler cooldown${cooldownMins}`
-      );
-    }
-    const flowActive = Boolean(
-      dryAttrs.flow_protection_active ?? cfg.flow_protection_active
-    );
-    const totalOpen = Number(
-      dryAttrs.total_valve_open_percent ?? cfg.total_valve_open_percent ?? 0
-    );
-    if (flowActive) {
-      hints.push(
-        cs ? `Průtok ${totalOpen}%` : `Flow guard ${totalOpen}%`
-      );
-    }
-    const antiFreezeActive = Boolean(
-      dryAttrs.anti_freeze_active ?? cfg.anti_freeze_active
-    );
-    const antiFreezeTemp = Number(
-      dryAttrs.anti_freeze_temp ?? cfg.anti_freeze_temp ?? 7.0
-    );
-    if (antiFreezeActive) {
-      hints.push(
-        cs
-          ? `Ochrana proti mrazu (< ${antiFreezeTemp.toFixed(1).replace(".", ",")} °C)`
-          : `Anti-Freeze (< ${antiFreezeTemp.toFixed(1)} °C)`
-      );
-    }
-    const antiSeizeActive = Boolean(
-      dryAttrs.anti_seize_active ?? cfg.anti_seize_active
-    );
-    if (antiSeizeActive) {
-      hints.push(
-        cs ? "Protočení ventilů proti zatuhnutí" : "Anti-seize valve exercise"
-      );
-    }
-    cardEl.classList.toggle("anti-freeze", antiFreezeActive);
+
+    this.shadowRoot.querySelector(".main-status").textContent = mainStatus;
+    this.shadowRoot.querySelector(".main-time").textContent = mainTime;
+
+    const durationEl = this.shadowRoot.querySelector(".duration");
+    durationEl.textContent = subText;
+    durationEl.classList.toggle("visible", Boolean(subText));
+
     const flameIconEl = this.shadowRoot.querySelector(".flame-circle ha-icon");
     if (flameIconEl) {
-      flameIconEl.setAttribute(
-        "icon",
-        boilerUnavailable
-          ? "mdi:fire-off"
-          : antiFreezeActive
-            ? "mdi:snowflake-alert"
-            : "mdi:fire"
-      );
+      flameIconEl.setAttribute("icon", flameIcon);
     }
-    if (hints.length > 0) {
-      baseDuration += ` • ${hints.join(" • ")}`;
-    }
-    this.shadowRoot.querySelector(".duration").textContent = baseDuration;
 
     // Dry run badge
     const badgeEl = this.shadowRoot.querySelector(".dry-run-badge");
     badgeEl.textContent = cs ? "SIMULACE" : "SIMULATION";
     badgeEl.classList.toggle("visible", dryRunOn);
 
-    // Season bubble (defaults to winter/heating if season_entity is not configured)
-    const seasonOn = seasonEntity
-      ? hass.states[seasonEntity]?.state === "on"
-      : true;
-    const seasonBubble = this.shadowRoot.querySelector(".season-bubble");
-    const seasonIcon = this.shadowRoot.querySelector(".season-icon");
-    seasonBubble.classList.toggle("summer", !seasonOn);
-    seasonIcon.setAttribute(
-      "icon",
-      seasonOn ? "mdi:snowflake" : "mdi:white-balance-sunny"
-    );
+    // Outdoor temperature pill
+    const outdoorEnt = cfg.outdoor_temp_entity || dryAttrs.outdoor_temp_entity;
+    const weatherEnt = cfg.weather_entity || dryAttrs.weather_entity;
+    let outdoorTempVal = null;
+    if (outdoorEnt && hass.states[outdoorEnt]) {
+      const parsed = Number(hass.states[outdoorEnt].state);
+      if (Number.isFinite(parsed)) {
+        outdoorTempVal = parsed;
+      }
+    } else if (weatherEnt && hass.states[weatherEnt]?.attributes) {
+      const parsed = Number(hass.states[weatherEnt].attributes.temperature);
+      if (Number.isFinite(parsed)) {
+        outdoorTempVal = parsed;
+      }
+    }
+    const outdoorPill = this.shadowRoot.querySelector(".outdoor-pill");
+    const outdoorValEl = this.shadowRoot.querySelector(".outdoor-val");
+    if (outdoorTempVal !== null) {
+      outdoorValEl.textContent = `${formatTemp(outdoorTempVal, hass)} °C`;
+      outdoorPill.classList.add("visible");
+    } else {
+      outdoorValEl.textContent = "";
+      outdoorPill.classList.remove("visible");
+    }
   }
 }
 
@@ -3518,13 +3553,25 @@ class ZoneThermPopupDialog extends HTMLElement {
     this._schedulePicker = null;
     this._notifPicker = null;
     this._layout = null;
+    this._expandedChartState = null;
     this._onKeyDown = (ev) => {
-      if (ev.key === "Escape") {
-        if (this.shadowRoot?.querySelector(".chart-modal-backdrop")) {
+      if (this.shadowRoot?.querySelector(".chart-modal-backdrop")) {
+        if (ev.key === "Escape") {
           this._closeExpandedChart();
-        } else {
-          this.close();
+          return;
         }
+        if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          this._panExpandedChart(1);
+          return;
+        }
+        if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          this._panExpandedChart(-1);
+          return;
+        }
+      } else if (ev.key === "Escape") {
+        this.close();
       }
     };
   }
@@ -3535,6 +3582,7 @@ class ZoneThermPopupDialog extends HTMLElement {
     this._hass = hass;
     this._historyLoaded = false;
     this._historyData = null;
+    this._expandedChartState = null;
     this._holidayPicker = null;
     this._boostPicker = null;
     this._schedulePicker = null;
@@ -3586,6 +3634,9 @@ class ZoneThermPopupDialog extends HTMLElement {
       if (!this._holidayPicker && !this._boostPicker && !this._notifPicker) {
         this._renderBody();
         this._update();
+      }
+      if (this._expandedChartState) {
+        this._refreshExpandedChartModal();
       }
     } catch (_err) {
       this._apartments = [];
@@ -3737,12 +3788,15 @@ class ZoneThermPopupDialog extends HTMLElement {
         }
         .grid-2 {
           display: grid;
-          grid-template-columns: 1fr 1fr;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
           gap: 10px;
         }
         @media (max-width: 480px) {
           .grid-2 {
-            grid-template-columns: 1fr;
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .tile-row {
+            flex-wrap: wrap;
           }
         }
         .tile {
@@ -3753,6 +3807,7 @@ class ZoneThermPopupDialog extends HTMLElement {
           display: flex;
           flex-direction: column;
           gap: 10px;
+          min-width: 0;
           box-sizing: border-box;
         }
         .tile.clickable {
@@ -4225,6 +4280,9 @@ class ZoneThermPopupDialog extends HTMLElement {
           color: #9e9e9e;
         }
         .chart-hover-bar {
+          position: sticky;
+          top: 0;
+          z-index: 2;
           display: flex;
           flex-wrap: wrap;
           align-items: center;
@@ -4232,13 +4290,176 @@ class ZoneThermPopupDialog extends HTMLElement {
           min-height: 24px;
           padding: 6px 12px;
           border-radius: 10px;
-          background: rgba(255, 255, 255, 0.04);
-          border: 1px solid rgba(255, 255, 255, 0.07);
+          background: rgba(24, 26, 31, 0.94);
+          backdrop-filter: blur(8px);
+          border: 1px solid rgba(255, 255, 255, 0.08);
           font-size: 12px;
           color: #b4becb;
         }
         .chart-hover-bar strong {
           color: #f2f2f2;
+        }
+        .chart-toolbar {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px 12px;
+        }
+        .chart-toolbar-group {
+          display: inline-flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px;
+        }
+        .chart-seg {
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+          background: #23262d;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 10px;
+          padding: 3px;
+        }
+        .chart-seg-btn {
+          border: none;
+          border-radius: 7px;
+          padding: 4px 9px;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          background: transparent;
+          color: #9aa5b4;
+          transition: background 0.15s ease, color 0.15s ease;
+        }
+        .chart-seg-btn:hover:not(:disabled) {
+          color: #ffffff;
+          background: rgba(255, 255, 255, 0.07);
+        }
+        .chart-seg-btn.active {
+          background: #353b47;
+          color: #ffffff;
+        }
+        .chart-seg-btn:disabled {
+          opacity: 0.35;
+          cursor: not-allowed;
+        }
+        .chart-nav-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 28px;
+          height: 26px;
+          padding: 0 8px;
+          border-radius: 8px;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: #23262d;
+          color: #d6dde6;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.15s ease, border-color 0.15s ease;
+        }
+        .chart-nav-btn:hover:not(:disabled) {
+          background: #2f343e;
+          border-color: rgba(255, 255, 255, 0.22);
+        }
+        .chart-nav-btn:disabled {
+          opacity: 0.35;
+          cursor: not-allowed;
+        }
+        .chart-nav-btn ha-icon {
+          --mdc-icon-size: 16px;
+        }
+        .chart-window-label {
+          font-size: 11px;
+          font-weight: 500;
+          color: #b4becb;
+          padding: 0 4px;
+          white-space: nowrap;
+        }
+        .chart-loading-pill {
+          font-size: 11px;
+          color: #64b5f6;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(100, 181, 246, 0.12);
+          border: 1px solid rgba(100, 181, 246, 0.3);
+        }
+        .chart-rooms-row {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px 12px;
+        }
+        .chart-rooms-chips {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px;
+        }
+        .chart-room-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          background: #22252c;
+          color: #9aa5b4;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        .chart-room-chip:hover {
+          background: #2b2f38;
+          color: #e4e9f0;
+        }
+        .chart-room-chip.selected {
+          color: #f5f5f5;
+          background: rgba(255, 255, 255, 0.08);
+        }
+        .chart-room-dot {
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          flex-shrink: 0;
+        }
+        .chart-stack-list {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .chart-stack-item {
+          background: rgba(255, 255, 255, 0.025);
+          border: 1px solid rgba(255, 255, 255, 0.07);
+          border-radius: 14px;
+          padding: 10px 12px 8px;
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .chart-stack-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 0 4px;
+        }
+        .chart-stack-title {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          font-size: 13px;
+          font-weight: 600;
+          color: #f0f0f0;
+        }
+        .chart-stack-stats {
+          font-size: 11px;
+          color: #9aa5b4;
+          font-weight: 500;
         }
         .chart-modal svg {
           cursor: crosshair;
@@ -6295,7 +6516,7 @@ class ZoneThermPopupDialog extends HTMLElement {
       nightLossEnt && this._hass?.states?.[nightLossEnt]
     );
     const hasMaint = Boolean(maintEnt && this._hass?.states?.[maintEnt]);
-    if (hasCoef || hasNightLoss || hasMaint) {
+    if (hasCoef || hasNightLoss) {
       const paramGrid = document.createElement("div");
       paramGrid.className = hasCoef && hasNightLoss ? "grid-2" : "";
       if (hasCoef) {
@@ -6322,19 +6543,19 @@ class ZoneThermPopupDialog extends HTMLElement {
         if (!hasCoef) lossTile.classList.add("tile-row");
         paramGrid.appendChild(lossTile);
       }
-      if (hasMaint) {
-        const maintTile = this._makeStepperTile(
-          cs ? "Udržovací poloha ventilu" : "Maintenance Valve Position",
-          "mdi:valve",
-          "amber",
-          maintEnt,
-          1,
-          " %"
-        );
-        maintTile.classList.add("tile-row");
-        paramGrid.appendChild(maintTile);
-      }
       roomSec.appendChild(paramGrid);
+    }
+    if (hasMaint) {
+      const maintTile = this._makeStepperTile(
+        cs ? "Udržovací poloha ventilu" : "Maintenance Valve Position",
+        "mdi:valve",
+        "amber",
+        maintEnt,
+        1,
+        " %"
+      );
+      maintTile.classList.add("tile-row");
+      roomSec.appendChild(maintTile);
     }
 
     // Room actions (Boost + Per-room Holiday in unified tiles)
@@ -6474,57 +6695,51 @@ class ZoneThermPopupDialog extends HTMLElement {
     body.appendChild(roomSec);
   }
 
-  _buildHistoryChartModel() {
-    const cs = isCzech(this._hass);
-    const tempEnt = this._config.temp_entity;
-    const realValveEnt = this._config.valve_entity;
-    const secondValveEnt =
-      this._config.valve_entity_2 || this._config.valve_right_entity;
-    const virtualEnt =
-      this._config.virtual_valve_entity || this._config.virtual_entity;
-    const dryRunEnt = this._config.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
-    const dryRunOn = this._hass?.states?.[dryRunEnt]?.state === "on";
-    const dryAttrs = this._hass?.states?.[dryRunEnt]?.attributes || {};
-    const boilerEnt = this._config.boiler_entity || dryAttrs.boiler_entity;
+  _historyPointMs(pt) {
+    if (pt.lu !== undefined) return Number(pt.lu) * 1000;
+    if (pt.lc !== undefined) return Number(pt.lc) * 1000;
+    return new Date(pt.last_updated || pt.last_changed).getTime();
+  }
 
-    const ptMs = (pt) => {
-      if (pt.lu !== undefined) return Number(pt.lu) * 1000;
-      if (pt.lc !== undefined) return Number(pt.lc) * 1000;
-      return new Date(pt.last_updated || pt.last_changed).getTime();
-    };
+  _mapNumericHistory(raw, getter) {
+    return (raw || [])
+      .map((pt) => {
+        const rawVal = getter(pt);
+        if (rawVal === null || rawVal === undefined) return null;
+        const v = parseFloat(rawVal);
+        const t = this._historyPointMs(pt);
+        return Number.isFinite(t) && Number.isFinite(v) ? { t, v } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.t - b.t);
+  }
+
+  _extractRoomSeries(roomCfg, historyData, dryRunOn) {
     const ptState = (pt) => pt.s ?? pt.state;
     const ptAttr = (pt, key) => pt.a?.[key] ?? pt.attributes?.[key];
 
-    const mapNumeric = (raw, getter) =>
-      (raw || [])
-        .map((pt) => {
-          const rawVal = getter(pt);
-          if (rawVal === null || rawVal === undefined) return null;
-          const v = parseFloat(rawVal);
-          const t = ptMs(pt);
-          return Number.isFinite(t) && Number.isFinite(v) ? { t, v } : null;
-        })
-        .filter(Boolean)
-        .sort((a, b) => a.t - b.t);
-
-    const tempHist = mapNumeric(this._historyData?.[tempEnt], ptState);
-
-    const virtualRaw = this._historyData?.[virtualEnt] || [];
-    const targetHist = mapNumeric(virtualRaw, (pt) =>
+    const tempHist = this._mapNumericHistory(
+      historyData?.[roomCfg.temp_entity],
+      ptState
+    );
+    const virtualEnt =
+      roomCfg.virtual_valve_entity || roomCfg.virtual_entity;
+    const virtualRaw = historyData?.[virtualEnt] || [];
+    const targetHist = this._mapNumericHistory(virtualRaw, (pt) =>
       ptAttr(pt, "target_temp")
     );
-    const realPrimaryHist = mapNumeric(
-      this._historyData?.[realValveEnt],
+    const realPrimaryHist = this._mapNumericHistory(
+      historyData?.[roomCfg.valve_entity],
       ptState
     );
-    const realSecondHist = mapNumeric(
-      this._historyData?.[secondValveEnt],
+    const realSecondHist = this._mapNumericHistory(
+      historyData?.[roomCfg.valve_entity_2 || roomCfg.valve_right_entity],
       ptState
     );
-    const simHist = mapNumeric(virtualRaw, (pt) =>
+    const simHist = this._mapNumericHistory(virtualRaw, (pt) =>
       ptAttr(pt, "simulated_valve")
     );
-    const virtualDemandHist = mapNumeric(virtualRaw, ptState);
+    const virtualDemandHist = this._mapNumericHistory(virtualRaw, ptState);
 
     const valveHist = dryRunOn
       ? simHist.length
@@ -6540,32 +6755,16 @@ class ZoneThermPopupDialog extends HTMLElement {
     const secondValveHist =
       !dryRunOn && realPrimaryHist.length ? realSecondHist : [];
 
-    if (
-      tempHist.length < 1 &&
-      valveHist.length < 1 &&
-      secondValveHist.length < 1
-    ) {
-      return null;
-    }
+    return { tempHist, targetHist, valveHist, secondValveHist };
+  }
 
-    const fallbackMinT =
-      tempHist[0]?.t ??
-      valveHist[0]?.t ??
-      secondValveHist[0]?.t ??
-      Date.now() - 24 * 3600 * 1000;
-    const minT = this._historyRange?.start ?? fallbackMinT;
-    const maxT = Math.max(
-      this._historyRange?.end ?? Date.now(),
-      tempHist[tempHist.length - 1]?.t ?? 0,
-      valveHist[valveHist.length - 1]?.t ?? 0,
-      secondValveHist[secondValveHist.length - 1]?.t ?? 0
-    );
-    const spanT = Math.max(1, maxT - minT);
+  _extractBoilerIntervals(historyData, boilerEnt, dryRunEnt, minT, maxT) {
+    const ptState = (pt) => pt.s ?? pt.state;
+    const ptAttr = (pt, key) => pt.a?.[key] ?? pt.attributes?.[key];
 
-    // Extract boiler heating ON intervals (physical boiler, fallback simulated dry-run boiler)
     const extractOnIntervals = (raw, predicate) => {
       const sorted = [...(raw || [])]
-        .map((pt) => ({ t: ptMs(pt), on: predicate(pt) }))
+        .map((pt) => ({ t: this._historyPointMs(pt), on: predicate(pt) }))
         .filter((pt) => Number.isFinite(pt.t))
         .sort((a, b) => a.t - b.t);
       const intervals = [];
@@ -6585,19 +6784,149 @@ class ZoneThermPopupDialog extends HTMLElement {
       return intervals;
     };
 
-    let boilerIntervals = boilerEnt
+    let intervals = boilerEnt
       ? extractOnIntervals(
-          this._historyData?.[boilerEnt],
+          historyData?.[boilerEnt],
           (pt) => ptState(pt) === "on"
         )
       : [];
-    if (boilerIntervals.length === 0 && dryRunEnt) {
-      boilerIntervals = extractOnIntervals(
-        this._historyData?.[dryRunEnt],
+    if (intervals.length === 0 && dryRunEnt) {
+      intervals = extractOnIntervals(
+        historyData?.[dryRunEnt],
         (pt) =>
           ptState(pt) === "on" && Boolean(ptAttr(pt, "simulated_boiler_on"))
       );
     }
+    return intervals;
+  }
+
+  _buildStepPath(pts, toX, yFn, baseY, minT, maxT, closeToBottom = false) {
+    if (!pts.length) return "";
+    const filtered = pts.filter((p) => p.t <= maxT);
+    if (!filtered.length) return "";
+    const active = filtered;
+    const clampT = (t) => Math.max(minT, Math.min(maxT, t));
+    const x0 = toX(clampT(active[0].t)).toFixed(1);
+    const y0 = yFn(active[0].v).toFixed(1);
+    let d = `M ${x0} ${y0}`;
+    for (let i = 1; i < active.length; i += 1) {
+      const xi = toX(clampT(active[i].t)).toFixed(1);
+      const yi = yFn(active[i].v).toFixed(1);
+      d += ` H ${xi} V ${yi}`;
+    }
+    const xEnd = toX(maxT).toFixed(1);
+    d += ` H ${xEnd}`;
+    if (closeToBottom) {
+      d += ` V ${baseY.toFixed(1)} H ${x0} Z`;
+    }
+    return d;
+  }
+
+  _formatChartTick(ms, spanT, offsetHours = 0) {
+    const d = new Date(ms);
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    if (spanT > 26 * 3600 * 1000 || offsetHours > 0) {
+      return `${d.getDate()}.${d.getMonth() + 1}. ${hh}:${mm}`;
+    }
+    return `${hh}:${mm}`;
+  }
+
+  _formatExpandedRangeLabel(minT, maxT) {
+    const fmt = (ms) => {
+      const d = new Date(ms);
+      const hh = String(d.getHours()).padStart(2, "0");
+      const mm = String(d.getMinutes()).padStart(2, "0");
+      return `${d.getDate()}.${d.getMonth() + 1}. ${hh}:${mm}`;
+    };
+    return `${fmt(minT)} – ${fmt(maxT)}`;
+  }
+
+  _getExpandedRoomCatalog() {
+    const cs = isCzech(this._hass);
+    const rawEntries = [];
+    const seenIds = new Set();
+
+    const pushRoom = (cardCfg, aptName = "") => {
+      if (!cardCfg || !cardCfg.zone_id || seenIds.has(cardCfg.zone_id)) return;
+      seenIds.add(cardCfg.zone_id);
+      const roomTitle =
+        cardCfg.room_name || cardCfg.name || cardCfg.zone_id || (cs ? "Místnost" : "Room");
+      rawEntries.push({
+        zoneId: cardCfg.zone_id,
+        roomTitle,
+        aptName: aptName || cardCfg.apartment_name || "",
+        card: cardCfg,
+      });
+    };
+
+    if (this._layout) {
+      for (const apt of this._layout.apartments || []) {
+        for (const r of apt.rooms || []) {
+          pushRoom(r.card, apt.name || r.card?.apartment_name || "");
+        }
+      }
+      for (const r of this._layout.unassigned_rooms || []) {
+        pushRoom(r.card, "");
+      }
+    }
+    pushRoom(this._config, this._config?.apartment_name || "");
+
+    const nameCounts = {};
+    for (const item of rawEntries) {
+      nameCounts[item.roomTitle] = (nameCounts[item.roomTitle] || 0) + 1;
+    }
+    return rawEntries.map((item) => ({
+      ...item,
+      label:
+        nameCounts[item.roomTitle] > 1 && item.aptName
+          ? `${item.aptName} · ${item.roomTitle}`
+          : item.roomTitle,
+    }));
+  }
+
+  _buildHistoryChartModel(
+    roomCfg = this._config,
+    historyData = this._historyData,
+    range = this._historyRange
+  ) {
+    const cs = isCzech(this._hass);
+    const dryRunEnt = roomCfg.dry_run_entity || this._config.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
+    const dryRunOn = this._hass?.states?.[dryRunEnt]?.state === "on";
+    const dryAttrs = this._hass?.states?.[dryRunEnt]?.attributes || {};
+    const boilerEnt =
+      roomCfg.boiler_entity || this._config.boiler_entity || dryAttrs.boiler_entity;
+
+    const { tempHist, targetHist, valveHist, secondValveHist } =
+      this._extractRoomSeries(roomCfg, historyData, dryRunOn);
+
+    if (
+      tempHist.length < 1 &&
+      valveHist.length < 1 &&
+      secondValveHist.length < 1
+    ) {
+      return null;
+    }
+
+    const fallbackMinT =
+      tempHist[0]?.t ??
+      valveHist[0]?.t ??
+      secondValveHist[0]?.t ??
+      Date.now() - 24 * 3600 * 1000;
+    const minT = range?.start ?? fallbackMinT;
+    const maxT = Math.max(
+      minT + 60 * 1000,
+      range?.end ?? Date.now()
+    );
+    const spanT = Math.max(1, maxT - minT);
+
+    const boilerIntervals = this._extractBoilerIntervals(
+      historyData,
+      boilerEnt,
+      dryRunEnt,
+      minT,
+      maxT
+    );
 
     const tempVals = tempHist.map((p) => p.v);
     const allTempVals = [...tempVals, ...targetHist.map((p) => p.v)];
@@ -6625,7 +6954,12 @@ class ZoneThermPopupDialog extends HTMLElement {
     };
   }
 
-  _buildHistoryChartMarkup(model, expanded = false) {
+  _buildHistoryChartMarkup(
+    model,
+    expanded = false,
+    offsetHours = 0,
+    showLegend = true
+  ) {
     const {
       cs,
       boilerEnt,
@@ -6642,37 +6976,55 @@ class ZoneThermPopupDialog extends HTMLElement {
       spanV,
     } = model;
 
-    const dims = expanded
+    const isStacked = expanded === "stacked";
+    const isLarge = Boolean(expanded);
+    const dims = isStacked
       ? {
           W: 920,
-          H: 360,
+          H: 220,
           padL: 44,
           padR: 40,
-          padT: 16,
-          padB: 28,
+          padT: 12,
+          padB: 24,
           gridYs: [0, 0.25, 0.5, 0.75, 1],
           timeFracs: [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1],
-          fontSize: 11.5,
-          tempW: 2.6,
-          targetW: 2.0,
-          valveW: 2.0,
-          valve2W: 1.7,
+          fontSize: 11,
+          tempW: 2.3,
+          targetW: 1.8,
+          valveW: 1.8,
+          valve2W: 1.5,
         }
-      : {
-          W: 480,
-          H: 185,
-          padL: 34,
-          padR: 30,
-          padT: 10,
-          padB: 22,
-          gridYs: [0, 0.5, 1],
-          timeFracs: [0, 0.25, 0.5, 0.75, 1],
-          fontSize: 9.5,
-          tempW: 2.2,
-          targetW: 1.7,
-          valveW: 1.5,
-          valve2W: 1.3,
-        };
+      : isLarge
+        ? {
+            W: 920,
+            H: 360,
+            padL: 44,
+            padR: 40,
+            padT: 16,
+            padB: 28,
+            gridYs: [0, 0.25, 0.5, 0.75, 1],
+            timeFracs: [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1],
+            fontSize: 11.5,
+            tempW: 2.6,
+            targetW: 2.0,
+            valveW: 2.0,
+            valve2W: 1.7,
+          }
+        : {
+            W: 480,
+            H: 185,
+            padL: 34,
+            padR: 30,
+            padT: 10,
+            padB: 22,
+            gridYs: [0, 0.5, 1],
+            timeFracs: [0, 0.25, 0.5, 0.75, 1],
+            fontSize: 9.5,
+            tempW: 2.2,
+            targetW: 1.7,
+            valveW: 1.5,
+            valve2W: 1.3,
+          };
     const { W, H, padL, padR, padT, padB, gridYs, timeFracs, fontSize } = dims;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
@@ -6683,24 +7035,6 @@ class ZoneThermPopupDialog extends HTMLElement {
     const toTempY = (v) => padT + (1 - (v - minV) / spanV) * plotH;
     const toValveY = (v) =>
       padT + (1 - Math.max(0, Math.min(100, v)) / 100) * plotH;
-
-    const buildStepPath = (pts, yFn, closeToBottom = false) => {
-      if (!pts.length) return "";
-      const x0 = toX(Math.max(minT, pts[0].t)).toFixed(1);
-      const y0 = yFn(pts[0].v).toFixed(1);
-      let d = `M ${x0} ${y0}`;
-      for (let i = 1; i < pts.length; i += 1) {
-        const xi = toX(Math.max(minT, pts[i].t)).toFixed(1);
-        const yi = yFn(pts[i].v).toFixed(1);
-        d += ` H ${xi} V ${yi}`;
-      }
-      const xEnd = toX(maxT).toFixed(1);
-      d += ` H ${xEnd}`;
-      if (closeToBottom) {
-        d += ` V ${baseY.toFixed(1)} H ${x0} Z`;
-      }
-      return d;
-    };
 
     const gridSvg = gridYs
       .map((frac) => {
@@ -6715,18 +7049,16 @@ class ZoneThermPopupDialog extends HTMLElement {
       })
       .join("");
 
-    const formatClock = (ms) => {
-      const d = new Date(ms);
-      const hh = String(d.getHours()).padStart(2, "0");
-      const mm = String(d.getMinutes()).padStart(2, "0");
-      return `${hh}:${mm}`;
-    };
+    const showDateInTicks = spanT > 26 * 3600 * 1000 || offsetHours > 0;
     const timeSvg = timeFracs
-      .map((frac) => {
+      .map((frac, idx) => {
+        if (showDateInTicks && idx % 2 === 1 && idx !== timeFracs.length - 1) {
+          return "";
+        }
         const t = minT + frac * spanT;
         const x = (padL + frac * plotW).toFixed(1);
         const anchor = frac === 0 ? "start" : frac === 1 ? "end" : "middle";
-        return `<text x="${x}" y="${H - 6}" fill="#7f8b99" font-size="${fontSize}" text-anchor="${anchor}">${formatClock(t)}</text>`;
+        return `<text x="${x}" y="${H - 6}" fill="#7f8b99" font-size="${fontSize}" text-anchor="${anchor}">${this._formatChartTick(t, spanT, offsetHours)}</text>`;
       })
       .join("");
 
@@ -6739,11 +7071,11 @@ class ZoneThermPopupDialog extends HTMLElement {
       })
       .join("");
 
-    const valveAreaD = buildStepPath(valveHist, toValveY, true);
-    const valveLineD = buildStepPath(valveHist, toValveY, false);
-    const secondValveLineD = buildStepPath(secondValveHist, toValveY, false);
-    const targetLineD = buildStepPath(targetHist, toTempY, false);
-    const tempLineD = buildStepPath(tempHist, toTempY, false);
+    const valveAreaD = this._buildStepPath(valveHist, toX, toValveY, baseY, minT, maxT, true);
+    const valveLineD = this._buildStepPath(valveHist, toX, toValveY, baseY, minT, maxT, false);
+    const secondValveLineD = this._buildStepPath(secondValveHist, toX, toValveY, baseY, minT, maxT, false);
+    const targetLineD = this._buildStepPath(targetHist, toX, toTempY, baseY, minT, maxT, false);
+    const tempLineD = this._buildStepPath(tempHist, toX, toTempY, baseY, minT, maxT, false);
 
     const legendItems = [
       tempHist.length
@@ -6765,7 +7097,7 @@ class ZoneThermPopupDialog extends HTMLElement {
       .filter(Boolean)
       .join("");
 
-    const crosshairSvg = expanded
+    const crosshairSvg = isLarge
       ? `<line class="chart-crosshair" x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-dasharray="4,3" style="display:none;" />`
       : "";
 
@@ -6779,6 +7111,214 @@ class ZoneThermPopupDialog extends HTMLElement {
         ${targetLineD ? `<path d="${targetLineD}" fill="none" stroke="#ffd54f" stroke-width="${dims.targetW}" />` : ""}
         ${tempLineD ? `<path d="${tempLineD}" fill="none" stroke="#66bb6a" stroke-width="${dims.tempW}" />` : ""}
         ${crosshairSvg}
+        ${timeSvg}
+      </svg>
+      ${showLegend ? `<div class="chart-legend">${legendItems}</div>` : ""}
+    `;
+    return { html, legendHtml: `<div class="chart-legend">${legendItems}</div>`, dims: { W, padL, padR, plotW } };
+  }
+
+  _buildMultiRoomChartModel(roomEntries, historyData, range, metricMode) {
+    const cs = isCzech(this._hass);
+    const palette = [
+      "#66bb6a",
+      "#4fc3f7",
+      "#ffb74d",
+      "#ba68c8",
+      "#f06292",
+      "#aed581",
+    ];
+    const dryRunEnt = this._config.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
+    const dryRunOn = this._hass?.states?.[dryRunEnt]?.state === "on";
+    const dryAttrs = this._hass?.states?.[dryRunEnt]?.attributes || {};
+    const boilerEnt = this._config.boiler_entity || dryAttrs.boiler_entity;
+
+    const minT = range?.start ?? Date.now() - 24 * 3600 * 1000;
+    const maxT = Math.max(minT + 60 * 1000, range?.end ?? Date.now());
+    const spanT = Math.max(1, maxT - minT);
+
+    const series = roomEntries.map((entry, idx) => {
+      const color = palette[idx % palette.length];
+      const extracted = this._extractRoomSeries(
+        entry.card,
+        historyData,
+        dryRunOn
+      );
+      return {
+        zoneId: entry.zoneId,
+        label: entry.label,
+        color,
+        ...extracted,
+      };
+    });
+
+    const hasAnyData = series.some(
+      (s) => s.tempHist.length > 0 || s.valveHist.length > 0
+    );
+    if (!hasAnyData) return null;
+
+    const allTempVals = series.flatMap((s) => s.tempHist.map((p) => p.v));
+    const rawMinV = allTempVals.length ? Math.min(...allTempVals) : 18;
+    const rawMaxV = allTempVals.length ? Math.max(...allTempVals) : 22;
+    const minV = Math.floor((rawMinV - 0.3) * 2) / 2;
+    const maxV = Math.max(minV + 1, Math.ceil((rawMaxV + 0.3) * 2) / 2);
+    const spanV = Math.max(1, maxV - minV);
+
+    const boilerIntervals = this._extractBoilerIntervals(
+      historyData,
+      boilerEnt,
+      dryRunEnt,
+      minT,
+      maxT
+    );
+
+    return {
+      cs,
+      multi: true,
+      metricMode,
+      series,
+      boilerEnt,
+      boilerIntervals,
+      minT,
+      maxT,
+      spanT,
+      minV,
+      maxV,
+      spanV,
+    };
+  }
+
+  _buildMultiRoomChartMarkup(model, offsetHours = 0) {
+    const {
+      cs,
+      metricMode,
+      series,
+      boilerEnt,
+      boilerIntervals,
+      minT,
+      maxT,
+      spanT,
+      minV,
+      maxV,
+      spanV,
+    } = model;
+
+    const showTemps = metricMode !== "valve";
+    const showValves = metricMode !== "temp";
+    const W = 920;
+    const H = 360;
+    const padL = 44;
+    const padR = 40;
+    const padT = 16;
+    const padB = 28;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const baseY = H - padB;
+    const gridYs = [0, 0.25, 0.5, 0.75, 1];
+    const timeFracs = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1];
+    const fontSize = 11.5;
+
+    const toX = (t) =>
+      padL + (Math.max(0, Math.min(spanT, t - minT)) / spanT) * plotW;
+    const toTempY = (v) => padT + (1 - (v - minV) / spanV) * plotH;
+    const toValveY = (v) =>
+      padT + (1 - Math.max(0, Math.min(100, v)) / 100) * plotH;
+
+    const gridSvg = gridYs
+      .map((frac) => {
+        const y = (padT + frac * plotH).toFixed(1);
+        const tempTick = maxV - frac * spanV;
+        const pctTick = Math.round((1 - frac) * 100);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.07)" stroke-dasharray="3,3" stroke-width="1" />
+          ${showTemps ? `<text x="${padL - 5}" y="${Number(y) + 3.5}" fill="#8e9aa8" font-size="${fontSize}" text-anchor="end">${formatTemp(tempTick, this._hass, 1)}°</text>` : `<text x="${padL - 5}" y="${Number(y) + 3.5}" fill="#64b5f6" font-size="${fontSize}" text-anchor="end">${pctTick}%</text>`}
+          ${showValves ? `<text x="${W - padR + 5}" y="${Number(y) + 3.5}" fill="#64b5f6" font-size="${fontSize}" text-anchor="start">${pctTick}%</text>` : ""}
+        `;
+      })
+      .join("");
+
+    const showDateInTicks = spanT > 26 * 3600 * 1000 || offsetHours > 0;
+    const timeSvg = timeFracs
+      .map((frac, idx) => {
+        if (showDateInTicks && idx % 2 === 1 && idx !== timeFracs.length - 1) {
+          return "";
+        }
+        const t = minT + frac * spanT;
+        const x = (padL + frac * plotW).toFixed(1);
+        const anchor = frac === 0 ? "start" : frac === 1 ? "end" : "middle";
+        return `<text x="${x}" y="${H - 6}" fill="#7f8b99" font-size="${fontSize}" text-anchor="${anchor}">${this._formatChartTick(t, spanT, offsetHours)}</text>`;
+      })
+      .join("");
+
+    const boilerBandsSvg = boilerIntervals
+      .map(([s, e]) => {
+        const x1 = toX(s);
+        const x2 = toX(e);
+        const w = Math.max(1.5, x2 - x1);
+        return `<rect x="${x1.toFixed(1)}" y="${padT}" width="${w.toFixed(1)}" height="${plotH}" fill="rgba(212, 132, 42, 0.2)" />`;
+      })
+      .join("");
+
+    const pathsSvg = series
+      .map((s) => {
+        const parts = [];
+        if (showValves && s.valveHist.length) {
+          const vd = this._buildStepPath(
+            s.valveHist,
+            toX,
+            toValveY,
+            baseY,
+            minT,
+            maxT,
+            false
+          );
+          if (vd) {
+            parts.push(
+              `<path d="${vd}" fill="none" stroke="${s.color}" stroke-width="${metricMode === "both" ? 1.6 : 2.2}" ${metricMode === "both" ? 'stroke-dasharray="4,3" opacity="0.72"' : ""} />`
+            );
+          }
+        }
+        if (showTemps && s.tempHist.length) {
+          const td = this._buildStepPath(
+            s.tempHist,
+            toX,
+            toTempY,
+            baseY,
+            minT,
+            maxT,
+            false
+          );
+          if (td) {
+            parts.push(
+              `<path d="${td}" fill="none" stroke="${s.color}" stroke-width="2.4" />`
+            );
+          }
+        }
+        return parts.join("");
+      })
+      .join("");
+
+    const legendItems = [
+      ...series.map(
+        (s) =>
+          `<span class="legend-item"><span class="legend-swatch" style="background:${s.color};"></span>${escapeHtml(s.label)}</span>`
+      ),
+      metricMode === "both"
+        ? `<span class="legend-item" style="color:#8e9aa8;">(${cs ? "plná = °C, čárkovaná = ventil %" : "solid = °C, dashed = valve %"})</span>`
+        : "",
+      boilerEnt || boilerIntervals.length
+        ? `<span class="legend-item"><span class="legend-swatch band" style="background:rgba(212,132,42,0.42);"></span>${cs ? "Běh kotle" : "Boiler ON"}</span>`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("");
+
+    const html = `
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+        ${boilerBandsSvg}
+        ${gridSvg}
+        ${pathsSvg}
+        <line class="chart-crosshair" x1="${padL}" y1="${padT}" x2="${padL}" y2="${baseY}" stroke="rgba(255,255,255,0.45)" stroke-width="1" stroke-dasharray="4,3" style="display:none;" />
         ${timeSvg}
       </svg>
       <div class="chart-legend">${legendItems}</div>
@@ -6807,54 +7347,345 @@ class ZoneThermPopupDialog extends HTMLElement {
   }
 
   _closeExpandedChart() {
+    this._expandedChartState = null;
     const existing = this.shadowRoot?.querySelector(".chart-modal-backdrop");
     if (existing) existing.remove();
   }
 
-  _openExpandedChart() {
-    const model = this._buildHistoryChartModel();
-    if (!model) return;
-    this._closeExpandedChart();
-    const { cs } = model;
-    const cfg = this._config || {};
-    const roomTitle = cfg.room_name || cfg.name || (cs ? "Místnost" : "Room");
-    const rangeText = model.tempVals.length
-      ? `${formatTemp(Math.min(...model.tempVals), this._hass)} – ${formatTemp(Math.max(...model.tempVals), this._hass)} °C`
-      : "";
-    const { html, dims } = this._buildHistoryChartMarkup(model, true);
-    const idleHint = cs
-      ? "Najeďte myší nebo prstem po grafu pro přesné hodnoty v čase"
-      : "Hover or drag along the chart for exact values over time";
+  _panExpandedChart(direction) {
+    const st = this._expandedChartState;
+    if (!st) return;
+    const stepHours = Math.max(3, Math.round(st.hours / 2));
+    const nextOffset = Math.max(0, st.offsetHours + direction * stepHours);
+    if (nextOffset === st.offsetHours) return;
+    st.offsetHours = nextOffset;
+    this._ensureExpandedHistoryAndRender();
+  }
 
-    const backdrop = document.createElement("div");
-    backdrop.className = "chart-modal-backdrop";
-    backdrop.setAttribute("role", "dialog");
-    backdrop.setAttribute("aria-modal", "true");
-    backdrop.innerHTML = `
-      <div class="chart-modal">
-        <div class="chart-modal-head">
-          <div class="chart-modal-title">
-            <strong>${escapeHtml(roomTitle)} — ${cs ? "Vývoj teploty a ventilu (24 h)" : "24h Temperature & Valve History"}</strong>
-            ${rangeText ? `<span>${escapeHtml(rangeText)}</span>` : ""}
-          </div>
-          <button class="close-btn" type="button" aria-label="${cs ? "Zavřít" : "Close"}">
-            <ha-icon icon="mdi:close"></ha-icon>
-          </button>
-        </div>
-        <div class="chart-hover-bar">${idleHint}</div>
-        <div class="chart-modal-body">${html}</div>
-      </div>
-    `;
-    backdrop.addEventListener("click", (ev) => {
-      if (ev.target === backdrop) this._closeExpandedChart();
-    });
-    backdrop
-      .querySelector(".close-btn")
-      .addEventListener("click", () => this._closeExpandedChart());
+  async _ensureExpandedHistoryAndRender() {
+    const st = this._expandedChartState;
+    if (!st || !this._hass) return;
+    const endMs = st.anchorEndMs - st.offsetHours * 3600 * 1000;
+    const startMs = endMs - st.hours * 3600 * 1000;
+    st.range = { start: startMs, end: endMs };
 
-    const svgEl = backdrop.querySelector("svg");
+    const catalog = this._getExpandedRoomCatalog();
+    const selectedRooms = st.selectedRoomIds
+      .map((zid) => catalog.find((r) => r.zoneId === zid))
+      .filter(Boolean);
+
+    const dryRunEnt = this._config.dry_run_entity || DEFAULT_DRY_RUN_ENTITY;
+    const dryAttrs = this._hass.states?.[dryRunEnt]?.attributes || {};
+    const boilerEnt = this._config.boiler_entity || dryAttrs.boiler_entity;
+
+    const neededEntities = [];
+    for (const room of selectedRooms) {
+      const c = room.card;
+      neededEntities.push(
+        c.temp_entity,
+        c.valve_entity,
+        c.valve_entity_2 || c.valve_right_entity,
+        c.virtual_valve_entity || c.virtual_entity
+      );
+    }
+    neededEntities.push(boilerEnt, dryRunEnt);
+    const uniqueEntities = neededEntities.filter(
+      (e, i, arr) => Boolean(e) && arr.indexOf(e) === i
+    );
+
+    const windowKey = `${startMs}:${endMs}`;
+    const windowMatches = st.fetchedWindowKey === windowKey;
+    const missingEntities = windowMatches
+      ? uniqueEntities.filter((eid) => !(eid in (st.historyData || {})))
+      : uniqueEntities;
+
+    if (missingEntities.length === 0) {
+      st.loading = false;
+      this._refreshExpandedChartModal();
+      return;
+    }
+
+    const seq = (st.fetchSeq = (st.fetchSeq || 0) + 1);
+    st.loading = true;
+    this._refreshExpandedChartModal();
+
+    try {
+      const res = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: new Date(startMs).toISOString(),
+        end_time: new Date(endMs).toISOString(),
+        entity_ids: missingEntities,
+        include_start_time_state: true,
+        significant_changes_only: false,
+        minimal_response: false,
+        no_attributes: false,
+      });
+      if (this._expandedChartState !== st || st.fetchSeq !== seq) return;
+      const baseData = windowMatches ? { ...(st.historyData || {}) } : {};
+      for (const eid of missingEntities) {
+        baseData[eid] = res?.[eid] || [];
+      }
+      st.historyData = baseData;
+      st.fetchedWindowKey = windowKey;
+      st.error = false;
+    } catch (_err) {
+      if (this._expandedChartState !== st || st.fetchSeq !== seq) return;
+      if (!windowMatches) st.historyData = {};
+      st.error = true;
+    } finally {
+      if (this._expandedChartState === st && st.fetchSeq === seq) {
+        st.loading = false;
+        this._refreshExpandedChartModal();
+      }
+    }
+  }
+
+  _refreshExpandedChartModal() {
+    const backdrop = this.shadowRoot?.querySelector(".chart-modal-backdrop");
+    const st = this._expandedChartState;
+    if (!backdrop || !st) return;
+
+    const cs = isCzech(this._hass);
+    const catalog = this._getExpandedRoomCatalog();
+    const palette = [
+      "#66bb6a",
+      "#4fc3f7",
+      "#ffb74d",
+      "#ba68c8",
+      "#f06292",
+      "#aed581",
+    ];
+    if (st.selectedRoomIds.length === 0 && catalog.length > 0) {
+      st.selectedRoomIds = [catalog[0].zoneId];
+    }
+    const selectedRooms = st.selectedRoomIds
+      .map((zid) => catalog.find((r) => r.zoneId === zid))
+      .filter(Boolean);
+    const isMulti = selectedRooms.length > 1;
+
+    // Header title + range readout
+    const titleEl = backdrop.querySelector(".chart-modal-title strong");
+    const subEl = backdrop.querySelector(".chart-modal-title span");
+    if (titleEl) {
+      const spanLabel =
+        st.hours >= 168
+          ? cs
+            ? "7 dní"
+            : "7 d"
+          : `${st.hours} h`;
+      if (isMulti) {
+        titleEl.textContent =
+          st.viewMode === "compare"
+            ? cs
+              ? `Porovnání ${selectedRooms.length} místností (${spanLabel})`
+              : `Compare ${selectedRooms.length} rooms (${spanLabel})`
+            : cs
+              ? `${selectedRooms.length} místností pod sebou (${spanLabel})`
+              : `${selectedRooms.length} rooms stacked (${spanLabel})`;
+      } else {
+        const curName =
+          selectedRooms[0]?.label ||
+          this._config.room_name ||
+          (cs ? "Místnost" : "Room");
+        titleEl.textContent = `${curName} — ${
+          cs
+            ? `Vývoj teploty a ventilu (${spanLabel})`
+            : `Temperature & Valve (${spanLabel})`
+        }`;
+      }
+    }
+
+    // Time range pills & nav buttons
+    for (const btn of backdrop.querySelectorAll("[data-chart-hours]")) {
+      btn.classList.toggle("active", Number(btn.dataset.chartHours) === st.hours);
+    }
+    const nextBtn = backdrop.querySelector("[data-chart-pan='-1']");
+    const nowBtn = backdrop.querySelector("[data-chart-now]");
+    if (nextBtn) nextBtn.disabled = st.offsetHours <= 0;
+    if (nowBtn) nowBtn.disabled = st.offsetHours <= 0;
+    const winLbl = backdrop.querySelector(".chart-window-label");
+    if (winLbl && st.range) {
+      winLbl.textContent = this._formatExpandedRangeLabel(st.range.start, st.range.end);
+    }
+    const loadEl = backdrop.querySelector(".chart-loading-pill");
+    if (loadEl) {
+      loadEl.style.display = st.loading ? "inline-flex" : "none";
+    }
+
+    // Room chips
+    const chipsWrap = backdrop.querySelector(".chart-rooms-chips");
+    if (chipsWrap) {
+      chipsWrap.innerHTML = "";
+      for (const room of catalog) {
+        const selIdx = st.selectedRoomIds.indexOf(room.zoneId);
+        const isSel = selIdx !== -1;
+        const color = isSel ? palette[selIdx % palette.length] : "#6b7280";
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = `chart-room-chip${isSel ? " selected" : ""}`;
+        if (isSel) {
+          chip.style.borderColor = color;
+          chip.style.boxShadow = `inset 0 0 0 1px ${color}33`;
+        }
+        chip.innerHTML = `<span class="chart-room-dot" style="background:${color};"></span><span>${escapeHtml(room.label)}</span>`;
+        chip.addEventListener("click", () => {
+          const curIdx = st.selectedRoomIds.indexOf(room.zoneId);
+          if (curIdx !== -1) {
+            if (st.selectedRoomIds.length <= 1) return;
+            st.selectedRoomIds = st.selectedRoomIds.filter(
+              (id) => id !== room.zoneId
+            );
+          } else {
+            st.selectedRoomIds = [...st.selectedRoomIds, room.zoneId];
+          }
+          this._ensureExpandedHistoryAndRender();
+        });
+        chipsWrap.appendChild(chip);
+      }
+    }
+
+    // View switcher (stack vs compare) and compare metric switcher (visible when 2+ rooms)
+    const viewSeg = backdrop.querySelector("[data-chart-views]");
+    if (viewSeg) {
+      viewSeg.style.display = isMulti ? "inline-flex" : "none";
+      for (const btn of viewSeg.querySelectorAll("[data-chart-view]")) {
+        btn.classList.toggle("active", btn.dataset.chartView === st.viewMode);
+      }
+    }
+    const metricSeg = backdrop.querySelector("[data-chart-metrics]");
+    if (metricSeg) {
+      metricSeg.style.display =
+        isMulti && st.viewMode === "compare" ? "inline-flex" : "none";
+      for (const btn of metricSeg.querySelectorAll("[data-chart-metric]")) {
+        btn.classList.toggle(
+          "active",
+          btn.dataset.chartMetric === st.metricMode
+        );
+      }
+    }
+
+    const bodyEl = backdrop.querySelector(".chart-modal-body");
     const hoverBar = backdrop.querySelector(".chart-hover-bar");
-    const crosshair = backdrop.querySelector(".chart-crosshair");
+    const idleHint = cs
+      ? "Najeďte myší nebo prstem po grafu pro přesné hodnoty v čase (← / → posun v čase)"
+      : "Hover or drag along the chart for exact values over time (← / → pan time)";
+
+    let modeKind = "single";
+    let model = null;
+    let markup = null;
+    let stackedEntries = [];
+
+    if (isMulti && st.viewMode === "stack") {
+      modeKind = "stack";
+      stackedEntries = selectedRooms
+        .map((room, idx) => {
+          const rmModel = this._buildHistoryChartModel(
+            room.card,
+            st.historyData,
+            st.range
+          );
+          if (!rmModel) return null;
+          const rmMarkup = this._buildHistoryChartMarkup(
+            rmModel,
+            "stacked",
+            st.offsetHours,
+            false
+          );
+          return {
+            room,
+            color: palette[idx % palette.length],
+            model: rmModel,
+            markup: rmMarkup,
+          };
+        })
+        .filter(Boolean);
+    } else if (isMulti) {
+      modeKind = "compare";
+      model = this._buildMultiRoomChartModel(
+        selectedRooms,
+        st.historyData,
+        st.range,
+        st.metricMode
+      );
+      if (model) {
+        markup = this._buildMultiRoomChartMarkup(model, st.offsetHours);
+      }
+    } else if (selectedRooms[0]) {
+      model = this._buildHistoryChartModel(
+        selectedRooms[0].card,
+        st.historyData,
+        st.range
+      );
+      if (model) {
+        markup = this._buildHistoryChartMarkup(model, true, st.offsetHours);
+      }
+    }
+
+    if (subEl) {
+      if (!isMulti && model?.tempVals?.length) {
+        subEl.textContent = `${formatTemp(Math.min(...model.tempVals), this._hass)} – ${formatTemp(Math.max(...model.tempVals), this._hass)} °C`;
+      } else {
+        subEl.textContent = st.range
+          ? this._formatExpandedRangeLabel(st.range.start, st.range.end)
+          : "";
+      }
+    }
+
+    const hasContent =
+      modeKind === "stack" ? stackedEntries.length > 0 : Boolean(model && markup);
+
+    if (!hasContent) {
+      if (bodyEl) {
+        bodyEl.innerHTML = `<div class="chart-empty">${
+          st.loading
+            ? cs
+              ? "Načítání historie…"
+              : "Loading history…"
+            : cs
+              ? "Pro zvolené období a místnosti nejsou v Recorderu žádná data."
+              : "No Recorder history found for the selected period and rooms."
+        }</div>`;
+      }
+      if (hoverBar) hoverBar.textContent = idleHint;
+      return;
+    }
+
+    if (modeKind === "stack") {
+      const listHtml = stackedEntries
+        .map(({ room, color, model: rmModel, markup: rmMarkup }) => {
+          const rangeStats = rmModel.tempVals?.length
+            ? `${formatTemp(Math.min(...rmModel.tempVals), this._hass)} – ${formatTemp(Math.max(...rmModel.tempVals), this._hass)} °C`
+            : "";
+          return `
+            <div class="chart-stack-item">
+              <div class="chart-stack-head">
+                <span class="chart-stack-title">
+                  <span class="chart-room-dot" style="background:${color};"></span>
+                  <span>${escapeHtml(room.label)}</span>
+                </span>
+                ${rangeStats ? `<span class="chart-stack-stats">${escapeHtml(rangeStats)}</span>` : ""}
+              </div>
+              ${rmMarkup.html}
+            </div>
+          `;
+        })
+        .join("");
+      const sharedLegend =
+        stackedEntries.find((e) => e.markup.legendHtml)?.markup.legendHtml || "";
+      if (bodyEl) {
+        bodyEl.innerHTML = `<div class="chart-stack-list">${listHtml}</div>${sharedLegend}`;
+      }
+    } else if (bodyEl) {
+      bodyEl.innerHTML = markup.html;
+    }
+    if (hoverBar) hoverBar.textContent = idleHint;
+
+    const svgEls = [...backdrop.querySelectorAll(".chart-modal-body svg")];
+    const crosshairs = [...backdrop.querySelectorAll(".chart-crosshair")];
+    const refDims =
+      modeKind === "stack" ? stackedEntries[0].markup.dims : markup.dims;
+    const refModel =
+      modeKind === "stack" ? stackedEntries[0].model : model;
 
     const stepValueAt = (pts, t) => {
       if (!pts.length || t < pts[0].t) return null;
@@ -6868,76 +7699,268 @@ class ZoneThermPopupDialog extends HTMLElement {
     const isBoilerOnAt = (intervals, t) =>
       intervals.some(([s, e]) => t >= s && t <= e);
 
-    const updateHover = (clientX) => {
-      if (!svgEl || !hoverBar || !crosshair) return;
-      const rect = svgEl.getBoundingClientRect();
+    const updateHover = (sourceSvg, clientX) => {
+      if (!sourceSvg || !hoverBar || !crosshairs.length) return;
+      const rect = sourceSvg.getBoundingClientRect();
       if (!rect.width) return;
-      const rawX = ((clientX - rect.left) / rect.width) * dims.W;
-      const svgX = Math.max(dims.padL, Math.min(dims.W - dims.padR, rawX));
-      crosshair.setAttribute("x1", svgX.toFixed(1));
-      crosshair.setAttribute("x2", svgX.toFixed(1));
-      crosshair.style.display = "block";
+      const rawX = ((clientX - rect.left) / rect.width) * refDims.W;
+      const svgX = Math.max(
+        refDims.padL,
+        Math.min(refDims.W - refDims.padR, rawX)
+      );
+      for (const ch of crosshairs) {
+        ch.setAttribute("x1", svgX.toFixed(1));
+        ch.setAttribute("x2", svgX.toFixed(1));
+        ch.style.display = "block";
+      }
 
       const t =
-        model.minT + ((svgX - dims.padL) / dims.plotW) * model.spanT;
-      const d = new Date(t);
-      const clock = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-      const tempV = stepValueAt(model.tempHist, t);
-      const targetV = stepValueAt(model.targetHist, t);
-      const valve1V = stepValueAt(model.valveHist, t);
-      const valve2V = stepValueAt(model.secondValveHist, t);
-      const boilerOn = isBoilerOnAt(model.boilerIntervals, t);
+        refModel.minT +
+        ((svgX - refDims.padL) / refDims.plotW) * refModel.spanT;
+      const stamp = this._formatChartTick(t, refModel.spanT, st.offsetHours);
+      const boilerOn = isBoilerOnAt(refModel.boilerIntervals, t);
+      const parts = [`<strong>${stamp}</strong>`];
 
-      const parts = [`<strong>${clock}</strong>`];
-      if (tempV !== null) {
-        parts.push(
-          `<span style="color:#66bb6a;">${cs ? "Teplota" : "Temp"}: <strong>${formatTemp(tempV, this._hass, 1)} °C</strong></span>`
-        );
-      }
-      if (targetV !== null) {
-        parts.push(
-          `<span style="color:#ffd54f;">${cs ? "Cílová" : "Target"}: <strong>${formatTemp(targetV, this._hass, 1)} °C</strong></span>`
-        );
-      }
-      if (valve1V !== null) {
-        parts.push(
-          `<span style="color:#42a5f5;">${cs ? "Ventil" : "Valve"}: <strong>${Math.round(valve1V)}%</strong></span>`
-        );
-      }
-      if (valve2V !== null) {
-        parts.push(
-          `<span style="color:#26c6da;">${cs ? "Ventil 2" : "Valve 2"}: <strong>${Math.round(valve2V)}%</strong></span>`
-        );
-      }
-      if (model.boilerEnt || model.boilerIntervals.length) {
-        parts.push(
-          `<span style="color:${boilerOn ? "#ffb74d" : "#8e9aa8"};">${cs ? "Kotel" : "Boiler"}: <strong>${boilerOn ? (cs ? "ZAP" : "ON") : cs ? "VYP" : "OFF"}</strong></span>`
-        );
+      if (modeKind === "stack") {
+        if (refModel.boilerEnt || refModel.boilerIntervals.length) {
+          parts.push(
+            `<span style="color:${boilerOn ? "#ffb74d" : "#8e9aa8"};">${cs ? "Kotel" : "Boiler"}: <strong>${boilerOn ? (cs ? "ZAP" : "ON") : cs ? "VYP" : "OFF"}</strong></span>`
+          );
+        }
+        for (const { room, color, model: rmModel } of stackedEntries) {
+          const tv = stepValueAt(rmModel.tempHist, t);
+          const targetV = stepValueAt(rmModel.targetHist, t);
+          const vv = stepValueAt(rmModel.valveHist, t);
+          const metrics = [];
+          if (tv !== null) {
+            const targetSuffix =
+              targetV !== null
+                ? ` / ${formatTemp(targetV, this._hass, 1)} °C`
+                : " °C";
+            metrics.push(`${formatTemp(tv, this._hass, 1)}${targetSuffix}`);
+          }
+          if (vv !== null) {
+            metrics.push(`${Math.round(vv)}%`);
+          }
+          if (metrics.length) {
+            parts.push(
+              `<span style="color:${color};">${escapeHtml(room.label)}: <strong>${metrics.join(" · ")}</strong></span>`
+            );
+          }
+        }
+      } else if (model.multi) {
+        if (model.boilerEnt || model.boilerIntervals.length) {
+          parts.push(
+            `<span style="color:${boilerOn ? "#ffb74d" : "#8e9aa8"};">${cs ? "Kotel" : "Boiler"}: <strong>${boilerOn ? (cs ? "ZAP" : "ON") : cs ? "VYP" : "OFF"}</strong></span>`
+          );
+        }
+        for (const s of model.series) {
+          const tv = stepValueAt(s.tempHist, t);
+          const vv = stepValueAt(s.valveHist, t);
+          const vals = [];
+          if (tv !== null && st.metricMode !== "valve") {
+            vals.push(`${formatTemp(tv, this._hass, 1)} °C`);
+          }
+          if (vv !== null && st.metricMode !== "temp") {
+            vals.push(`${Math.round(vv)}%`);
+          }
+          if (vals.length) {
+            parts.push(
+              `<span style="color:${s.color};">${escapeHtml(s.label)}: <strong>${vals.join(" · ")}</strong></span>`
+            );
+          }
+        }
+      } else {
+        const tempV = stepValueAt(model.tempHist, t);
+        const targetV = stepValueAt(model.targetHist, t);
+        const valve1V = stepValueAt(model.valveHist, t);
+        const valve2V = stepValueAt(model.secondValveHist, t);
+        if (tempV !== null) {
+          parts.push(
+            `<span style="color:#66bb6a;">${cs ? "Teplota" : "Temp"}: <strong>${formatTemp(tempV, this._hass, 1)} °C</strong></span>`
+          );
+        }
+        if (targetV !== null) {
+          parts.push(
+            `<span style="color:#ffd54f;">${cs ? "Cílová" : "Target"}: <strong>${formatTemp(targetV, this._hass, 1)} °C</strong></span>`
+          );
+        }
+        if (valve1V !== null) {
+          parts.push(
+            `<span style="color:#42a5f5;">${cs ? "Ventil" : "Valve"}: <strong>${Math.round(valve1V)}%</strong></span>`
+          );
+        }
+        if (valve2V !== null) {
+          parts.push(
+            `<span style="color:#26c6da;">${cs ? "Ventil 2" : "Valve 2"}: <strong>${Math.round(valve2V)}%</strong></span>`
+          );
+        }
+        if (model.boilerEnt || model.boilerIntervals.length) {
+          parts.push(
+            `<span style="color:${boilerOn ? "#ffb74d" : "#8e9aa8"};">${cs ? "Kotel" : "Boiler"}: <strong>${boilerOn ? (cs ? "ZAP" : "ON") : cs ? "VYP" : "OFF"}</strong></span>`
+          );
+        }
       }
       hoverBar.innerHTML = parts.join("");
     };
 
     const resetHover = () => {
-      if (crosshair) crosshair.style.display = "none";
+      for (const ch of crosshairs) ch.style.display = "none";
       if (hoverBar) hoverBar.textContent = idleHint;
     };
 
-    if (svgEl) {
-      svgEl.addEventListener("mousemove", (ev) => updateHover(ev.clientX));
+    for (const svgEl of svgEls) {
+      svgEl.addEventListener("mousemove", (ev) => updateHover(svgEl, ev.clientX));
       svgEl.addEventListener("mouseleave", resetHover);
       svgEl.addEventListener(
         "touchmove",
         (ev) => {
           if (ev.touches && ev.touches[0]) {
-            updateHover(ev.touches[0].clientX);
+            updateHover(svgEl, ev.touches[0].clientX);
           }
         },
         { passive: true }
       );
       svgEl.addEventListener("touchend", resetHover);
     }
+  }
+
+  _openExpandedChart() {
+    const model = this._buildHistoryChartModel();
+    if (!model) return;
+    this._closeExpandedChart();
+    const cs = isCzech(this._hass);
+    const cfg = this._config || {};
+    const curZoneId = cfg.zone_id || "current";
+    const nowMs = Date.now();
+    const startMs = this._historyRange?.start ?? nowMs - 24 * 3600 * 1000;
+    const endMs = this._historyRange?.end ?? nowMs;
+    const windowKey = `${startMs}:${endMs}`;
+
+    this._expandedChartState = {
+      hours: 24,
+      offsetHours: 0,
+      anchorEndMs: endMs,
+      range: { start: startMs, end: endMs },
+      selectedRoomIds: [curZoneId],
+      viewMode: "stack",
+      metricMode: "temp",
+      historyData: { ...(this._historyData || {}) },
+      fetchedWindowKey: windowKey,
+      loading: false,
+      error: false,
+      fetchSeq: 0,
+    };
+
+    const backdrop = document.createElement("div");
+    backdrop.className = "chart-modal-backdrop";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.innerHTML = `
+      <div class="chart-modal">
+        <div class="chart-modal-head">
+          <div class="chart-modal-title">
+            <strong></strong>
+            <span></span>
+          </div>
+          <button class="close-btn" type="button" aria-label="${cs ? "Zavřít" : "Close"}">
+            <ha-icon icon="mdi:close"></ha-icon>
+          </button>
+        </div>
+        <div class="chart-toolbar">
+          <div class="chart-toolbar-group">
+            <div class="chart-seg" role="group" aria-label="${cs ? "Rozsah času" : "Time range"}">
+              <button type="button" class="chart-seg-btn" data-chart-hours="6">6 h</button>
+              <button type="button" class="chart-seg-btn" data-chart-hours="12">12 h</button>
+              <button type="button" class="chart-seg-btn active" data-chart-hours="24">24 h</button>
+              <button type="button" class="chart-seg-btn" data-chart-hours="48">48 h</button>
+              <button type="button" class="chart-seg-btn" data-chart-hours="168">${cs ? "7 d" : "7d"}</button>
+            </div>
+            <span class="chart-loading-pill" style="display:none;">${cs ? "Načítání…" : "Loading…"}</span>
+          </div>
+          <div class="chart-toolbar-group">
+            <button type="button" class="chart-nav-btn" data-chart-pan="1" title="${cs ? "Starší záznam (←)" : "Earlier (←)"}">
+              <ha-icon icon="mdi:chevron-left"></ha-icon>
+            </button>
+            <span class="chart-window-label"></span>
+            <button type="button" class="chart-nav-btn" data-chart-pan="-1" title="${cs ? "Novější záznam (→)" : "Newer (→)"}">
+              <ha-icon icon="mdi:chevron-right"></ha-icon>
+            </button>
+            <button type="button" class="chart-nav-btn" data-chart-now="1">${cs ? "Teď" : "Now"}</button>
+          </div>
+        </div>
+        <div class="chart-rooms-row">
+          <div class="chart-rooms-chips"></div>
+          <div class="chart-toolbar-group">
+            <div class="chart-seg" data-chart-views style="display:none;" role="group" aria-label="${cs ? "Rozložení grafů" : "Chart layout"}">
+              <button type="button" class="chart-seg-btn active" data-chart-view="stack">${cs ? "Pod sebou" : "Stacked"}</button>
+              <button type="button" class="chart-seg-btn" data-chart-view="compare">${cs ? "Porovnání" : "Compare"}</button>
+            </div>
+            <div class="chart-seg" data-chart-metrics style="display:none;" role="group" aria-label="${cs ? "Zobrazené veličiny" : "Chart metrics"}">
+              <button type="button" class="chart-seg-btn active" data-chart-metric="temp">${cs ? "Teploty" : "Temps"}</button>
+              <button type="button" class="chart-seg-btn" data-chart-metric="both">${cs ? "Teplota + Ventil" : "Temp + Valve"}</button>
+              <button type="button" class="chart-seg-btn" data-chart-metric="valve">${cs ? "Ventily (%)" : "Valves (%)"}</button>
+            </div>
+          </div>
+        </div>
+        <div class="chart-hover-bar"></div>
+        <div class="chart-modal-body"></div>
+      </div>
+    `;
+    backdrop.addEventListener("click", (ev) => {
+      if (ev.target === backdrop) this._closeExpandedChart();
+    });
+    backdrop
+      .querySelector(".close-btn")
+      .addEventListener("click", () => this._closeExpandedChart());
+
+    for (const btn of backdrop.querySelectorAll("[data-chart-hours]")) {
+      btn.addEventListener("click", () => {
+        const st = this._expandedChartState;
+        if (!st) return;
+        const hrs = Number(btn.dataset.chartHours);
+        if (st.hours === hrs) return;
+        st.hours = hrs;
+        if (st.offsetHours === 0) {
+          st.anchorEndMs = Date.now();
+        }
+        this._ensureExpandedHistoryAndRender();
+      });
+    }
+    backdrop
+      .querySelector("[data-chart-pan='1']")
+      .addEventListener("click", () => this._panExpandedChart(1));
+    backdrop
+      .querySelector("[data-chart-pan='-1']")
+      .addEventListener("click", () => this._panExpandedChart(-1));
+    backdrop
+      .querySelector("[data-chart-now]")
+      .addEventListener("click", () => {
+        const st = this._expandedChartState;
+        if (!st) return;
+        st.offsetHours = 0;
+        st.anchorEndMs = Date.now();
+        this._ensureExpandedHistoryAndRender();
+      });
+    for (const btn of backdrop.querySelectorAll("[data-chart-view]")) {
+      btn.addEventListener("click", () => {
+        const st = this._expandedChartState;
+        if (!st) return;
+        st.viewMode = btn.dataset.chartView;
+        this._refreshExpandedChartModal();
+      });
+    }
+    for (const btn of backdrop.querySelectorAll("[data-chart-metric]")) {
+      btn.addEventListener("click", () => {
+        const st = this._expandedChartState;
+        if (!st) return;
+        st.metricMode = btn.dataset.chartMetric;
+        this._refreshExpandedChartModal();
+      });
+    }
 
     this.shadowRoot.appendChild(backdrop);
+    this._refreshExpandedChartModal();
   }
 
   _update() {

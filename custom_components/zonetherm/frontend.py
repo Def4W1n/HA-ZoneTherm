@@ -29,6 +29,7 @@ from .const import (
     CONF_NIGHT_END,
     CONF_NIGHT_LOCK_ENABLED,
     CONF_NIGHT_START,
+    CONF_OUTDOOR_TEMP_ENTITY,
     CONF_PRIMARY_VALVE,
     CONF_ROOM_SCHEDULE_MODE,
     CONF_SEASON_ENTITY,
@@ -37,6 +38,7 @@ from .const import (
     CONF_TEMP_BATTERY_ENTITY,
     CONF_TEMP_CONTROL_MODE,
     CONF_TEMP_ENTITY,
+    CONF_WEATHER_ENTITY,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
     DEFAULT_APARTMENT_ICON,
@@ -221,6 +223,7 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
     if boiler := global_data.get(CONF_BOILER_ENTITY):
         header_config["boiler_entity"] = boiler
     coordinator = hass.data.get(DOMAIN, {}).get("coordinator")
+    cfg_source = coordinator.global_data if coordinator is not None else global_data
     if coordinator is not None:
         if season_entity := coordinator.effective_season_entity:
             header_config["season_entity"] = season_entity
@@ -228,6 +231,10 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
         header_config["season_entity"] = ENTITY_HEATING_SEASON
     elif season_entity := global_data.get(CONF_SEASON_ENTITY):
         header_config["season_entity"] = season_entity
+    if outdoor_entity := cfg_source.get(CONF_OUTDOOR_TEMP_ENTITY):
+        header_config["outdoor_temp_entity"] = outdoor_entity
+    if weather_entity := cfg_source.get(CONF_WEATHER_ENTITY):
+        header_config["weather_entity"] = weather_entity
 
     ent_reg = er.async_get(hass)
     apt_names = {

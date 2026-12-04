@@ -19,6 +19,8 @@ from .const import (
     CONF_APARTMENTS,
     CONF_DRY_RUN,
     CONF_ENTRY_TYPE,
+    CONF_OUTDOOR_TEMP_ENTITY,
+    CONF_WEATHER_ENTITY,
     CONF_ZONE_ID,
     CONF_ZONE_NAME,
     DOMAIN,
@@ -162,6 +164,10 @@ class ZoneThermDryRunSwitch(
             attrs["boiler_entity"] = boiler_ent
         if season_ent := self.coordinator.effective_season_entity:
             attrs["season_entity"] = season_ent
+        if outdoor_ent := global_data.get(CONF_OUTDOOR_TEMP_ENTITY):
+            attrs["outdoor_temp_entity"] = outdoor_ent
+        if weather_ent := global_data.get(CONF_WEATHER_ENTITY):
+            attrs["weather_entity"] = weather_ent
         return attrs
 
     async def async_turn_on(self, **kwargs: Any) -> None:

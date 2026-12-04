@@ -58,6 +58,8 @@
   - [ ] Denní / týdenní souhrn doby sepnutí kotle a přehled nejčastějších důvodů přerušení (okno, průtok, min. pauza)
 - [ ] **Chytré kvórum kotle a průtok při částečné dovolené:**
   - [ ] Vyřešit chování u více bytů/zón, kdy je část z nich na dovolené (sice dál hlídají Eco teplotu, ale méně často žádají o teplo) — např. automaticky snížit/přizpůsobit efektivní `rooms_threshold` podle počtu aktivních (nedovolenkových) zón a zvážit prioritu v `min_total_valve_open`
+- [ ] **Vlastní cílová teplota pro dovolenou:**
+  - [ ] Nastavení výchozí dovolenkové teploty pro byty (místo pevného přepnutí na `Eco`) s možností tuto teplotu přímo změnit v plánovači při zapnutí nebo naplánování dovolené
 - [ ] **Noční tichý zámek na úrovni bytu:**
   - [ ] Umožnit vypnout/zapnout noční tichý zámek už přímo v nastavení bytu (aby se nemusel vypínat ručně v každé místnosti zvlášť, např. pro celé přízemí nebo obývací byt)
 

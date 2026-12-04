@@ -1107,6 +1107,18 @@ async def test_frontend_registration_storage_and_yaml_modes(
     assert "apt-pill" in js_source
     assert "room-diff-badge" in js_source
     assert "mode-pill" not in js_source
+    assert "season-bubble" not in js_source
+    assert "outdoor-pill" in js_source
+    assert ".header-card.summer" in js_source
+    assert "Letní režim" in js_source
+    assert "return cs ? `${mins} min` : `${mins} m`;" in js_source
+    assert "_buildMultiRoomChartModel" in js_source
+    assert "_panExpandedChart" in js_source
+    assert "chart-room-chip" in js_source
+    assert "data-chart-hours" in js_source
+    assert "data-chart-view" in js_source
+    assert "data-chart-metric" in js_source
+    assert "chart-stack-list" in js_source
 
     await async_register_frontend(hass)
     items_after = lovelace_data.resources.async_items()
@@ -7280,6 +7292,10 @@ async def test_per_room_maintenance_valve_position_inheritance_and_override(
         bedroom_payload["card"]["maintenance_valve_entity"]
         == "number.zonetherm_bedroom_maintenance_valve_position"
     )
+    assert layout["header"]["outdoor_temp_entity"] == TEST_OUTDOOR_TEMP_ENTITY
+    dry_run_state = hass.states.get("switch.zonetherm_dry_run")
+    assert dry_run_state is not None
+    assert dry_run_state.attributes["outdoor_temp_entity"] == TEST_OUTDOOR_TEMP_ENTITY
     diag = await async_get_config_entry_diagnostics(hass, entry)
     zones_diag = diag["coordinator_snapshot"]["zones"]
     assert zones_diag["bedroom"]["maintenance_valve_position"] == 7
