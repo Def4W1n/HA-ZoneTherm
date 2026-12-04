@@ -351,6 +351,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
 
         self.zone_coefficients: dict[str, float] = {}
         self.zone_night_loss_rates: dict[str, float] = {}
+        self.zone_maintenance_positions: dict[str, int] = {}
         self.apartment_comfort_temps: dict[str, float] = {}
         self.apartment_eco_temps: dict[str, float] = {}
         self.apartment_holidays: dict[str, bool] = {}
@@ -512,6 +513,29 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             MIN_MAINTENANCE_VALVE_POSITION,
             min(MAX_MAINTENANCE_VALVE_POSITION, val),
         )
+
+    def get_zone_maintenance_position(
+        self, zone_or_id: dict[str, Any] | str
+    ) -> int:
+        """Return effective daytime maintenance valve opening (%) for a zone."""
+        if isinstance(zone_or_id, dict):
+            zid = zone_or_id.get(CONF_ZONE_ID, "")
+            raw = zone_or_id.get(CONF_MAINTENANCE_VALVE_POSITION)
+        else:
+            zid = zone_or_id
+            raw = None
+        if zid and zid in self.zone_maintenance_positions:
+            return self.zone_maintenance_positions[zid]
+        if raw is not None:
+            try:
+                val = int(round(float(raw)))
+            except (TypeError, ValueError):
+                return self.maintenance_valve_position
+            return max(
+                MIN_MAINTENANCE_VALVE_POSITION,
+                min(MAX_MAINTENANCE_VALVE_POSITION, val),
+            )
+        return self.maintenance_valve_position
 
     @property
     def day_overheat_offset(self) -> float:
@@ -1584,6 +1608,22 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 zid,
                 float(zone.get(CONF_NIGHT_LOSS_RATE, DEFAULT_NIGHT_LOSS_RATE)),
             )
+            raw_maint = zone.get(CONF_MAINTENANCE_VALVE_POSITION)
+            if raw_maint is not None:
+                try:
+                    maint_val = max(
+                        MIN_MAINTENANCE_VALVE_POSITION,
+                        min(
+                            MAX_MAINTENANCE_VALVE_POSITION,
+                            int(round(float(raw_maint))),
+                        ),
+                    )
+                except (TypeError, ValueError):
+                    self.zone_maintenance_positions.pop(zid, None)
+                else:
+                    self.zone_maintenance_positions[zid] = maint_val
+            else:
+                self.zone_maintenance_positions.pop(zid, None)
             self.zone_holidays.setdefault(zid, False)
             if zid in room_mode_ids:
                 self.zone_comfort_temps.setdefault(
@@ -1598,6 +1638,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             if zid not in zone_ids:
                 self.zone_coefficients.pop(zid, None)
                 self.zone_night_loss_rates.pop(zid, None)
+                self.zone_maintenance_positions.pop(zid, None)
                 self.zone_holidays.pop(zid, None)
                 self.zone_holiday_schedules.pop(zid, None)
                 self._cancel_holiday_timer("zone", zid)
@@ -3028,6 +3069,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 )
             else:
                 predicted_morning = None
+            zone_maint_pos = self.get_zone_maintenance_position(zone)
             zone_planned = final_planned_valves.get(zid, 0)
             is_maintaining = (
                 season_on is True
@@ -3056,8 +3098,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                         and (
                             not hungry_map.get(zid)
                             or (
-                                self.maintenance_valve_position > 0
-                                and zone_planned <= self.maintenance_valve_position
+                                zone_maint_pos > 0
+                                and zone_planned <= zone_maint_pos
                                 and current_temp is not None
                                 and current_temp >= target_temp - self.delta_on - 1e-9
                                 and not (
@@ -3085,14 +3127,14 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 zone_planned
                 if (
                     season_on is True
-                    and self.maintenance_valve_position > 0
-                    and 0 < zone_planned <= self.maintenance_valve_position
+                    and zone_maint_pos > 0
+                    and 0 < zone_planned <= zone_maint_pos
                     and (
                         is_maintaining
                         or (
                             desired_boiler_on
                             and not hungry_map.get(zid)
-                            and zone_planned == self.maintenance_valve_position
+                            and zone_planned == zone_maint_pos
                             and not is_night_locked
                             and not temp_failed_map.get(zid)
                             and not eff_window_map.get(zid)
@@ -3346,6 +3388,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             zid = zone[CONF_ZONE_ID]
             current_temp = zone_metrics[zid][0]
             valve_pct = planned_valves.get(zid, 0)
+            zone_maint_pos = self.get_zone_maintenance_position(zone)
             if (
                 current_temp is None
                 or temp_failed_map[zid]
@@ -3354,8 +3397,8 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 or temp_drop_vent_map[zid]
                 or valve_pct < MIN_VALVE_POSITION
                 or (
-                    self.maintenance_valve_position > 0
-                    and valve_pct <= self.maintenance_valve_position
+                    zone_maint_pos > 0
+                    and valve_pct <= zone_maint_pos
                 )
             ):
                 self._heat_sample_windows.pop(zid, None)
@@ -3836,7 +3879,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                     if self.dry_run
                     else self._read_float(zone.get(CONF_PRIMARY_VALVE))
                 )
-                maint_pos = self.maintenance_valve_position
+                maint_pos = self.get_zone_maintenance_position(zone)
                 overheat_limit = target_temp + self.day_overheat_offset
 
                 peak: float | None = None
@@ -4018,9 +4061,10 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                             now_utc=now,
                         )
                     else:
+                        zone_maint_pos = self.get_zone_maintenance_position(zone)
                         hold_pos = (
-                            self.maintenance_valve_position
-                            if self.maintenance_valve_position > 0
+                            zone_maint_pos
+                            if zone_maint_pos > 0
                             and current_temp is not None
                             else 0
                         )

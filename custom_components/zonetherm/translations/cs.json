@@ -319,11 +319,13 @@
             "data": {
               "heating_coefficient": "Náročnost vytápění",
               "night_loss_rate": "Noční tepelná ztráta (°C/h)",
+              "maintenance_valve_position": "Denní udržovací poloha ventilu (volitelné)",
               "night_lock_enabled": "Povolit noční tichý zámek a ranní předehřev"
             },
             "data_description": {
               "heating_coefficient": "Násobitel rychlosti vytápění (0,3–3,0). Vyšší hodnota otevírá ventil více než v pomalejších zónách.",
               "night_loss_rate": "Odhadovaný hodinový pokles teploty přes noc (0,01–1,0 °C/h) pro výpočet ranního předehřevu.",
+              "maintenance_valve_position": "Minimální otevření hlavice (%) udržované při chodu kotle po vytopení místnosti (prázdné = dědí výchozí globální hodnotu).",
               "night_lock_enabled": "Při zapnutí zamkne v nočním okně motory TRV hlavic po nastavení prediktivní ranní polohy."
             }
           },
@@ -486,11 +488,13 @@
               "data": {
                 "heating_coefficient": "Náročnost vytápění",
                 "night_loss_rate": "Noční tepelná ztráta (°C/h)",
+                "maintenance_valve_position": "Denní udržovací poloha ventilu (volitelné)",
                 "night_lock_enabled": "Povolit noční tichý zámek a ranní předehřev"
               },
               "data_description": {
                 "heating_coefficient": "Násobitel rychlosti vytápění (0,3–3,0). Vyšší hodnota otevírá ventil více než v pomalejších zónách.",
                 "night_loss_rate": "Odhadovaný hodinový pokles teploty přes noc (0,01–1,0 °C/h) pro výpočet ranního předehřevu.",
+                "maintenance_valve_position": "Minimální otevření hlavice (%) udržované při chodu kotle po vytopení místnosti (prázdné = dědí výchozí globální hodnotu).",
                 "night_lock_enabled": "Při zapnutí zamkne v nočním okně motory TRV hlavic po nastavení prediktivní ranní polohy. Vypněte pro obývací prostory, kde pohyb ventilů v noci nevadí."
               }
             },
@@ -808,6 +812,9 @@
       },
       "zone_night_loss_rate": {
         "name": "Noční tepelná ztráta"
+      },
+      "zone_maintenance_valve_position": {
+        "name": "Udržovací poloha ventilu"
       },
       "zone_comfort_temp": {
         "name": "Komfortní cílová teplota"

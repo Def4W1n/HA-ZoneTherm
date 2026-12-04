@@ -98,6 +98,15 @@ function deriveNightLossEntity(cfg) {
   );
 }
 
+function deriveMaintenanceValveEntity(cfg) {
+  return deriveZoneEntityId(
+    cfg,
+    "maintenance_valve_entity",
+    "number",
+    "maintenance_valve_position"
+  );
+}
+
 function deriveZoneHolidayEntity(cfg) {
   return deriveZoneEntityId(cfg, "holiday_entity", "switch", "holiday_mode");
 }
@@ -6278,13 +6287,15 @@ class ZoneThermPopupDialog extends HTMLElement {
 
     // Learned / manual thermal parameters
     const nightLossEnt = deriveNightLossEntity(cfg);
+    const maintEnt = deriveMaintenanceValveEntity(cfg);
     const hasCoef = Boolean(
       cfg.coefficient_entity && this._hass?.states?.[cfg.coefficient_entity]
     );
     const hasNightLoss = Boolean(
       nightLossEnt && this._hass?.states?.[nightLossEnt]
     );
-    if (hasCoef || hasNightLoss) {
+    const hasMaint = Boolean(maintEnt && this._hass?.states?.[maintEnt]);
+    if (hasCoef || hasNightLoss || hasMaint) {
       const paramGrid = document.createElement("div");
       paramGrid.className = hasCoef && hasNightLoss ? "grid-2" : "";
       if (hasCoef) {
@@ -6310,6 +6321,18 @@ class ZoneThermPopupDialog extends HTMLElement {
         );
         if (!hasCoef) lossTile.classList.add("tile-row");
         paramGrid.appendChild(lossTile);
+      }
+      if (hasMaint) {
+        const maintTile = this._makeStepperTile(
+          cs ? "Udržovací poloha ventilu" : "Maintenance Valve Position",
+          "mdi:valve",
+          "amber",
+          maintEnt,
+          1,
+          " %"
+        );
+        maintTile.classList.add("tile-row");
+        paramGrid.appendChild(maintTile);
       }
       roomSec.appendChild(paramGrid);
     }

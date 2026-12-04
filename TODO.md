@@ -44,6 +44,7 @@
 - [ ] **Vyhodnocení přesnosti Auto-Learn po prvních týdnech topení:**
   - [ ] Kontrola konvergence koeficientů náročnosti (`heating_coefficient`) a nočních tepelných ztrát (`night_loss_rate`)
 - [ ] **Chytré samoučící udržovací otevření hlavic (Auto-Learn Maintenance Opening):**
+  - [x] Ruční individuální nastavení udržovací polohy ventilu pro každou místnost (`number.zonetherm_<zone>_maintenance_valve_position`, krok `1 %`, dědí globální výchozí hodnotu, editovatelné v popupu místnosti i při zapnutém Auto-Learn)
   - [ ] Automatické přizpůsobení udržovací polohy TRV pro každou místnost podle reálného chování (pokud místnost v udržovacím režimu dál přetápí nebo rychle chladne)
 - [ ] **Domyslet logiku stropu podle deficitu (`full_open_demand`):**
   - [ ] Vyřešit chování a ladění `full_open_demand` v praxi: aktuálně omezuje jen výpočet `virtual_valve` (`scale = max(h_max, full_open_demand)`, výchozí `0,5`), přičemž fyzickou/simulovanou polohu může během chodu kotle stále držet vysoko předchozí zámek cyklu (hlavice otevřená na `80–95 %` z počátku cyklu se za chodu nepřivírá dolů) nebo `flow_safeguard` (`min_total_valve_open = 100 %`). Zvážit, zda se má strop počítat z čistého teplotního rozdílu (místo `deficit * coeff`), jak nastavit výchozí škálu a zda má při dotápění umožnit plynulejší přivření či jinou distribuci průtoku.

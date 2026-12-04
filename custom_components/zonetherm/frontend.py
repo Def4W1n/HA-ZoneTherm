@@ -119,6 +119,9 @@ def _build_room_card_config(
         "boost_entity": f"button.zonetherm_{zone_id}_boost",
         "coefficient_entity": f"number.zonetherm_{zone_id}_coefficient",
         "night_loss_rate_entity": f"number.zonetherm_{zone_id}_night_loss_rate",
+        "maintenance_valve_entity": (
+            f"number.zonetherm_{zone_id}_maintenance_valve_position"
+        ),
         "predicted_morning_entity": (
             f"sensor.zonetherm_{zone_id}_predicted_morning_temp"
         ),

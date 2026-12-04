@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components.number import NumberMode, RestoreNumber
-from homeassistant.const import UnitOfTemperature
+from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -24,6 +24,7 @@ from .const import (
     CONF_ENTRY_TYPE,
     CONF_HEATING_COEFFICIENT,
     CONF_ICON,
+    CONF_MAINTENANCE_VALVE_POSITION,
     CONF_NIGHT_LOSS_RATE,
     CONF_ROOMS_THRESHOLD,
     CONF_TEMP_CONTROL_MODE,
@@ -41,14 +42,17 @@ from .const import (
     ENTRY_TYPE_GLOBAL,
     MAX_COEFFICIENT,
     MAX_DELTA,
+    MAX_MAINTENANCE_VALVE_POSITION,
     MAX_NIGHT_LOSS_RATE,
     MAX_ROOMS_THRESHOLD,
     MIN_COEFFICIENT,
     MIN_DELTA,
+    MIN_MAINTENANCE_VALVE_POSITION,
     MIN_NIGHT_LOSS_RATE,
     MIN_ROOMS_THRESHOLD,
     STEP_COEFFICIENT,
     STEP_DELTA,
+    STEP_MAINTENANCE_VALVE_POSITION,
     STEP_NIGHT_LOSS_RATE,
     TEMP_CONTROL_APARTMENT,
     TEMP_CONTROL_ROOM,
@@ -159,6 +163,14 @@ async def async_setup_entry(
                 zone_id,
                 zone_name,
                 float(zone.get(CONF_NIGHT_LOSS_RATE, DEFAULT_NIGHT_LOSS_RATE)),
+                icon=zone_icon,
+            ),
+            ZoneThermMaintenanceValveNumber(
+                coordinator,
+                entry,
+                zone_id,
+                zone_name,
+                zone.get(CONF_MAINTENANCE_VALVE_POSITION),
                 icon=zone_icon,
             ),
         ]
@@ -471,6 +483,90 @@ class ZoneThermNightLossRateNumber(ZoneThermLearnedParameterNumber):
     def _store_dict(self) -> dict[str, float]:
         """Return coordinator night loss rates dictionary."""
         return self.coordinator.zone_night_loss_rates
+
+
+class ZoneThermMaintenanceValveNumber(ZoneThermBaseNumber):
+    """Daytime maintenance valve position (%) for a single room (inherits global default)."""
+
+    _attr_translation_key = "zone_maintenance_valve_position"
+    _attr_native_min_value = MIN_MAINTENANCE_VALVE_POSITION
+    _attr_native_max_value = MAX_MAINTENANCE_VALVE_POSITION
+    _attr_native_step = STEP_MAINTENANCE_VALVE_POSITION
+    _attr_native_unit_of_measurement = PERCENTAGE
+
+    def __init__(
+        self,
+        coordinator: ZoneThermCoordinator,
+        entry: ZoneThermConfigEntry,
+        zone_id: str,
+        zone_name: str,
+        explicit_position: Any = None,
+        *,
+        icon: str | None = None,
+    ) -> None:
+        """Initialize room maintenance valve position number entity."""
+        super().__init__(coordinator, entry)
+        self._zone_id = zone_id
+        self._explicit_position: int | None = None
+        if explicit_position is not None:
+            try:
+                self._explicit_position = max(
+                    MIN_MAINTENANCE_VALVE_POSITION,
+                    min(
+                        MAX_MAINTENANCE_VALVE_POSITION,
+                        int(round(float(explicit_position))),
+                    ),
+                )
+            except (TypeError, ValueError):
+                self._explicit_position = None
+        self._attr_unique_id = (
+            f"{entry.entry_id}_{zone_id}_maintenance_valve_position"
+        )
+        self.entity_id = f"number.zonetherm_{zone_id}_maintenance_valve_position"
+        self._attr_icon = icon or "mdi:valve"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{entry.entry_id}_zone_{zone_id}")},
+            name=zone_name,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Initialize override from zone config if configured."""
+        await super().async_added_to_hass()
+        if self._explicit_position is not None:
+            self.coordinator.zone_maintenance_positions[self._zone_id] = (
+                self._explicit_position
+            )
+            await self.coordinator.async_request_refresh()
+
+    @property
+    def native_value(self) -> float:
+        """Return effective maintenance valve opening (%) for this room."""
+        return float(
+            self.coordinator.get_zone_maintenance_position(self._zone_id)
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose whether this room inherits the global default."""
+        return {
+            "inherited_from_global": (
+                self._zone_id not in self.coordinator.zone_maintenance_positions
+            ),
+            "global_default": self.coordinator.maintenance_valve_position,
+        }
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set and persist room-specific maintenance valve opening (%)."""
+        new_val = max(
+            MIN_MAINTENANCE_VALVE_POSITION,
+            min(MAX_MAINTENANCE_VALVE_POSITION, int(round(float(value)))),
+        )
+        self.coordinator.zone_maintenance_positions[self._zone_id] = new_val
+        self.coordinator.persist_zone_parameter(
+            self._zone_id, CONF_MAINTENANCE_VALVE_POSITION, new_val
+        )
+        self.async_write_ha_state()
+        await self.coordinator.async_refresh()
 
 
 class ZoneThermBaseTargetTempNumber(ZoneThermBaseNumber):

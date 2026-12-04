@@ -7140,3 +7140,158 @@ async def test_target_temp_sensor_and_hourly_force_update(
         assert len(events) >= 1
     finally:
         unsub()
+
+
+async def test_per_room_maintenance_valve_position_inheritance_and_override(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Verify per-room maintenance_valve_position inherits global default and allows 1% overrides."""
+    from pathlib import Path
+
+    from custom_components.zonetherm.const import (
+        CONF_MAINTENANCE_VALVE_POSITION,
+        STEP_MAINTENANCE_VALVE_POSITION,
+    )
+    from custom_components.zonetherm.diagnostics import async_get_config_entry_diagnostics
+    from custom_components.zonetherm.frontend import build_dashboard_layout
+
+    assert STEP_MAINTENANCE_VALVE_POSITION == 1
+
+    freezer.move_to(datetime(2026, 11, 28, 12, 0, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        make_zone("hallway", "Hallway", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+        make_zone("bedroom", "Bedroom", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+    ]
+    await _setup_integration(
+        hass,
+        zones,
+        dry_run=False,
+        boiler_on=True,
+        mode=MODE_COMFORT,
+        initial_temp=21.0,
+        outdoor_temp=3.0,
+        global_extra={
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_AUTO_LEARN_ENABLED: True,
+            CONF_MAINTENANCE_VALVE_POSITION: 15,
+            CONF_MIN_TOTAL_VALVE_OPEN: 0,
+        },
+    )
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    coord = entry.runtime_data
+
+    # Keep hallway calling for heat while kitchen & bedroom are at target (maintenance mode)
+    hass.states.async_set("sensor.hallway_temp", "18.5")
+    hass.states.async_set("sensor.kitchen_temp", "21.0")
+    hass.states.async_set("sensor.bedroom_temp", "21.0")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
+    kitchen_maint = hass.states.get("number.zonetherm_kitchen_maintenance_valve_position")
+    bedroom_maint = hass.states.get("number.zonetherm_bedroom_maintenance_valve_position")
+    assert kitchen_maint is not None
+    assert bedroom_maint is not None
+    assert int(float(kitchen_maint.state)) == 15
+    assert int(float(bedroom_maint.state)) == 15
+    assert kitchen_maint.attributes["inherited_from_global"] is True
+    assert bedroom_maint.attributes["inherited_from_global"] is True
+    assert bedroom_maint.attributes["global_default"] == 15
+    assert bedroom_maint.attributes["step"] == 1
+    assert int(float(hass.states.get("number.kitchen_valve_position").state)) == 15
+    assert int(float(hass.states.get("number.bedroom_valve_position").state)) == 15
+
+    # Changing global maintenance_valve_position via OptionsFlow updates all inheriting rooms
+    opt_res = await hass.config_entries.options.async_init(entry.entry_id)
+    opt_res = await hass.config_entries.options.async_configure(
+        opt_res["flow_id"],
+        {
+            SECTION_SYSTEM_ENTITIES: {
+                CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+                CONF_DRY_RUN: False,
+            },
+            SECTION_HEATING_SEASON: {
+                CONF_SEASON_MODE: SEASON_MODE_EXTERNAL,
+                CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            },
+            SECTION_WEATHER_OUTDOOR: {CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY},
+            SECTION_REGULATION_CYCLE: {CONF_UPDATE_INTERVAL: 3},
+            SECTION_THERMAL_MODEL: {
+                CONF_AUTO_LEARN_ENABLED: True,
+                CONF_MAINTENANCE_VALVE_POSITION: 12,
+            },
+            SECTION_VENTILATION_DEFAULTS: {},
+            SECTION_HARDWARE_PROTECTION: {},
+            SECTION_ANTI_SEIZE_FREEZE: {CONF_ANTI_FREEZE_ENABLED: False},
+        },
+    )
+    assert opt_res["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    coord = entry.runtime_data
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
+    assert int(float(hass.states.get("number.zonetherm_kitchen_maintenance_valve_position").state)) == 12
+    assert int(float(hass.states.get("number.zonetherm_bedroom_maintenance_valve_position").state)) == 12
+    assert int(float(hass.states.get("number.kitchen_valve_position").state)) == 12
+    assert int(float(hass.states.get("number.bedroom_valve_position").state)) == 12
+
+    # Overriding bedroom to 7% (1% step, allowed even while auto_learn_enabled=True)
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": "number.zonetherm_bedroom_maintenance_valve_position", "value": 7},
+        blocking=True,
+    )
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
+    bedroom_maint = hass.states.get("number.zonetherm_bedroom_maintenance_valve_position")
+    kitchen_maint = hass.states.get("number.zonetherm_kitchen_maintenance_valve_position")
+    assert int(float(bedroom_maint.state)) == 7
+    assert bedroom_maint.attributes["inherited_from_global"] is False
+    assert bedroom_maint.attributes["global_default"] == 12
+    assert int(float(kitchen_maint.state)) == 12
+    assert kitchen_maint.attributes["inherited_from_global"] is True
+
+    # Bedroom uses 7% maintenance while kitchen stays on inherited 12%
+    assert int(float(hass.states.get("number.bedroom_valve_position").state)) == 7
+    assert int(float(hass.states.get("number.kitchen_valve_position").state)) == 12
+    assert hass.states.get("sensor.zonetherm_bedroom_virtual_valve").state == "7"
+    assert hass.states.get("sensor.zonetherm_kitchen_virtual_valve").state == "12"
+
+    # Override persisted into room subentry without needing global reload
+    bedroom_sub = next(
+        sub
+        for sub in entry.subentries.values()
+        if sub.subentry_type == SUBENTRY_TYPE_ROOM and sub.data.get(CONF_ZONE_ID) == "bedroom"
+    )
+    assert bedroom_sub.data[CONF_MAINTENANCE_VALVE_POSITION] == 7
+
+    # Dashboard payload + diagnostics + frontend card JS expose per-room maintenance control
+    layout = build_dashboard_layout(hass)
+    bedroom_payload = next(
+        r for r in layout["unassigned_rooms"] if r["zone_id"] == "bedroom"
+    )
+    assert (
+        bedroom_payload["card"]["maintenance_valve_entity"]
+        == "number.zonetherm_bedroom_maintenance_valve_position"
+    )
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    zones_diag = diag["coordinator_snapshot"]["zones"]
+    assert zones_diag["bedroom"]["maintenance_valve_position"] == 7
+    assert zones_diag["kitchen"]["maintenance_valve_position"] == 12
+
+    js_source = (
+        Path(__file__).resolve().parent.parent
+        / "custom_components"
+        / "zonetherm"
+        / "frontend"
+        / "zonetherm-cards.js"
+    ).read_text(encoding="utf-8")
+    assert "deriveMaintenanceValveEntity" in js_source
+    assert "maintenance_valve_entity" in js_source
+

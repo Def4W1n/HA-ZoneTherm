@@ -301,6 +301,7 @@ _ROOM_SECTION_KEYS: dict[str, tuple[str, ...]] = {
     SECTION_THERMAL_NIGHT: (
         CONF_HEATING_COEFFICIENT,
         CONF_NIGHT_LOSS_RATE,
+        CONF_MAINTENANCE_VALVE_POSITION,
         CONF_NIGHT_LOCK_ENABLED,
     ),
     SECTION_VENTILATION_UI: (
@@ -1084,6 +1085,17 @@ def _room_base_schema(
             )
         )
     thermal_fields[
+        vol.Optional(CONF_MAINTENANCE_VALVE_POSITION)
+    ] = NumberSelector(
+        NumberSelectorConfig(
+            min=MIN_MAINTENANCE_VALVE_POSITION,
+            max=MAX_MAINTENANCE_VALVE_POSITION,
+            step=STEP_MAINTENANCE_VALVE_POSITION,
+            unit_of_measurement="%",
+            mode=NumberSelectorMode.BOX,
+        )
+    )
+    thermal_fields[
         vol.Optional(
             CONF_NIGHT_LOCK_ENABLED,
             default=DEFAULT_NIGHT_LOCK_ENABLED,
@@ -1185,6 +1197,16 @@ def _parse_room_base_input(
         )
     elif CONF_WEEKLY_SCHEDULE in existing:
         cleaned[CONF_WEEKLY_SCHEDULE] = existing[CONF_WEEKLY_SCHEDULE]
+    if CONF_MAINTENANCE_VALVE_POSITION in cleaned:
+        try:
+            maint_val = int(round(float(cleaned[CONF_MAINTENANCE_VALVE_POSITION])))
+        except (TypeError, ValueError):
+            cleaned.pop(CONF_MAINTENANCE_VALVE_POSITION, None)
+        else:
+            cleaned[CONF_MAINTENANCE_VALVE_POSITION] = max(
+                MIN_MAINTENANCE_VALVE_POSITION,
+                min(MAX_MAINTENANCE_VALVE_POSITION, maint_val),
+            )
     if auto_learn:
         if is_new:
             cleaned.setdefault(
@@ -1739,6 +1761,10 @@ class RoomSubentryFlowHandler(ConfigSubentryFlow):
                 if zid_existing in coordinator.zone_night_loss_rates:
                     existing[CONF_NIGHT_LOSS_RATE] = (
                         coordinator.zone_night_loss_rates[zid_existing]
+                    )
+                if zid_existing in coordinator.zone_maintenance_positions:
+                    existing[CONF_MAINTENANCE_VALVE_POSITION] = (
+                        coordinator.zone_maintenance_positions[zid_existing]
                     )
 
         if user_input is not None:

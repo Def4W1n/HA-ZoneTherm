@@ -319,11 +319,13 @@
             "data": {
               "heating_coefficient": "Heating Demand Factor",
               "night_loss_rate": "Overnight Heat Loss Rate (°C/h)",
+              "maintenance_valve_position": "Daytime Maintenance Valve Position (Optional)",
               "night_lock_enabled": "Enable Night Silent Lock & Morning Pre-Warm"
             },
             "data_description": {
               "heating_coefficient": "Heating speed multiplier (0.3–3.0). Higher values open this valve wider relative to slower zones.",
               "night_loss_rate": "Baseline hourly temperature drop overnight (0.01–1.0 °C/h) used for 07:00 morning pre-warm prediction.",
+              "maintenance_valve_position": "Minimum valve opening (%) held while the boiler runs after reaching target (leave blank to follow the global setting).",
               "night_lock_enabled": "When enabled, locks TRV motors overnight after setting a predictive morning pre-warm position."
             }
           },
@@ -486,11 +488,13 @@
               "data": {
                 "heating_coefficient": "Heating Demand Factor",
                 "night_loss_rate": "Overnight Heat Loss Rate (°C/h)",
+                "maintenance_valve_position": "Daytime Maintenance Valve Position (Optional)",
                 "night_lock_enabled": "Enable Night Silent Lock & Morning Pre-Warm"
               },
               "data_description": {
                 "heating_coefficient": "Heating speed multiplier (0.3–3.0). Higher values open this valve wider relative to slower zones.",
                 "night_loss_rate": "Baseline hourly temperature drop overnight (0.01–1.0 °C/h) used for 07:00 morning pre-warm prediction.",
+                "maintenance_valve_position": "Minimum valve opening (%) held while the boiler runs after reaching target (leave blank to follow the global setting).",
                 "night_lock_enabled": "When enabled, locks TRV motors between 21:00 and 07:00 after setting a predictive morning pre-warm position. Disable for living areas where overnight valve movement is acceptable."
               }
             },
@@ -812,6 +816,9 @@
       },
       "zone_night_loss_rate": {
         "name": "Night Heat Loss Rate"
+      },
+      "zone_maintenance_valve_position": {
+        "name": "Maintenance Valve Position"
       },
       "zone_comfort_temp": {
         "name": "Comfort Target Temperature"

@@ -312,6 +312,7 @@ def _build_coordinator_snapshot(coordinator: ZoneThermCoordinator) -> dict[str, 
             "night_loss_rate": coordinator.zone_night_loss_rates.get(
                 zid, float(zone.get(CONF_NIGHT_LOSS_RATE, DEFAULT_NIGHT_LOSS_RATE))
             ),
+            "maintenance_valve_position": coordinator.get_zone_maintenance_position(zone),
             "night_lock_enabled": bool(
                 zone.get(CONF_NIGHT_LOCK_ENABLED, DEFAULT_NIGHT_LOCK_ENABLED)
             ),
