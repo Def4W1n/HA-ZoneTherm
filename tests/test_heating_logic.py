@@ -3858,10 +3858,13 @@ async def test_auto_learn_locking_and_manual_override(
 
     coef_state = hass.states.get("number.zonetherm_kitchen_coefficient")
     loss_state = hass.states.get("number.zonetherm_kitchen_night_loss_rate")
+    maint_state = hass.states.get("number.zonetherm_kitchen_maintenance_valve_position")
     assert coef_state.attributes["editable"] is False
     assert coef_state.attributes["auto_learned"] is True
     assert loss_state.attributes["editable"] is False
     assert loss_state.attributes["auto_learned"] is True
+    assert maint_state.attributes["editable"] is False
+    assert maint_state.attributes["auto_learned"] is True
 
     with pytest.raises(
         HomeAssistantError,
@@ -3882,6 +3885,17 @@ async def test_auto_learn_locking_and_manual_override(
             "number",
             "set_value",
             {"entity_id": "number.zonetherm_kitchen_night_loss_rate", "value": 0.25},
+            blocking=True,
+        )
+
+    with pytest.raises(
+        HomeAssistantError,
+        match="Cannot manually edit thermal parameters while Auto-Learn is enabled",
+    ):
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": "number.zonetherm_kitchen_maintenance_valve_position", "value": 9},
             blocking=True,
         )
 
@@ -3908,10 +3922,13 @@ async def test_auto_learn_locking_and_manual_override(
 
     coef_state = hass.states.get("number.zonetherm_kitchen_coefficient")
     loss_state = hass.states.get("number.zonetherm_kitchen_night_loss_rate")
+    maint_state = hass.states.get("number.zonetherm_kitchen_maintenance_valve_position")
     assert coef_state.attributes["editable"] is True
     assert coef_state.attributes["auto_learned"] is False
     assert loss_state.attributes["editable"] is True
     assert loss_state.attributes["auto_learned"] is False
+    assert maint_state.attributes["editable"] is True
+    assert maint_state.attributes["auto_learned"] is False
 
     await hass.services.async_call(
         "number",
@@ -3934,13 +3951,19 @@ async def test_auto_learn_locking_and_manual_override(
     )
     # When Auto-Learn is disabled, room subentry form exposes manual thermal fields
     from custom_components.zonetherm.config_flow import _room_base_schema, _global_auto_learn
+    from custom_components.zonetherm.const import CONF_MAINTENANCE_VALVE_POSITION
 
     assert _global_auto_learn(hass) is False
     manual_schema = _room_base_schema(auto_learn=False).schema[SECTION_THERMAL_NIGHT].schema.schema
-    assert {CONF_HEATING_COEFFICIENT, CONF_NIGHT_LOSS_RATE}.issubset(set(manual_schema))
+    assert {
+        CONF_HEATING_COEFFICIENT,
+        CONF_NIGHT_LOSS_RATE,
+        CONF_MAINTENANCE_VALVE_POSITION,
+    }.issubset(set(manual_schema))
     auto_schema = _room_base_schema(auto_learn=True).schema[SECTION_THERMAL_NIGHT].schema.schema
     assert CONF_HEATING_COEFFICIENT not in set(auto_schema)
     assert CONF_NIGHT_LOSS_RATE not in set(auto_schema)
+    assert CONF_MAINTENANCE_VALVE_POSITION not in set(auto_schema)
 
     saved_zone = next(
         s.data
@@ -7251,7 +7274,52 @@ async def test_per_room_maintenance_valve_position_inheritance_and_override(
     assert int(float(hass.states.get("number.kitchen_valve_position").state)) == 12
     assert int(float(hass.states.get("number.bedroom_valve_position").state)) == 12
 
-    # Overriding bedroom to 7% (1% step, allowed even while auto_learn_enabled=True)
+    # Locked while auto_learn_enabled=True
+    bedroom_maint_locked = hass.states.get("number.zonetherm_bedroom_maintenance_valve_position")
+    assert bedroom_maint_locked.attributes["editable"] is False
+    assert bedroom_maint_locked.attributes["auto_learned"] is True
+    with pytest.raises(
+        HomeAssistantError,
+        match="Cannot manually edit thermal parameters while Auto-Learn is enabled",
+    ):
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": "number.zonetherm_bedroom_maintenance_valve_position", "value": 7},
+            blocking=True,
+        )
+
+    # Disable auto_learn_enabled via OptionsFlow -> manual override to 7% (1% step) unlocks
+    opt_res = await hass.config_entries.options.async_init(entry.entry_id)
+    opt_res = await hass.config_entries.options.async_configure(
+        opt_res["flow_id"],
+        {
+            SECTION_SYSTEM_ENTITIES: {
+                CONF_BOILER_ENTITY: TEST_BOILER_ENTITY,
+                CONF_DRY_RUN: False,
+            },
+            SECTION_HEATING_SEASON: {
+                CONF_SEASON_MODE: SEASON_MODE_EXTERNAL,
+                CONF_SEASON_ENTITY: TEST_SEASON_ENTITY,
+            },
+            SECTION_WEATHER_OUTDOOR: {CONF_OUTDOOR_TEMP_ENTITY: TEST_OUTDOOR_TEMP_ENTITY},
+            SECTION_REGULATION_CYCLE: {CONF_UPDATE_INTERVAL: 3},
+            SECTION_THERMAL_MODEL: {
+                CONF_AUTO_LEARN_ENABLED: False,
+                CONF_MAINTENANCE_VALVE_POSITION: 12,
+            },
+            SECTION_VENTILATION_DEFAULTS: {},
+            SECTION_HARDWARE_PROTECTION: {},
+            SECTION_ANTI_SEIZE_FREEZE: {CONF_ANTI_FREEZE_ENABLED: False},
+        },
+    )
+    assert opt_res["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    coord = entry.runtime_data
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
     await hass.services.async_call(
         "number",
         "set_value",
@@ -7310,4 +7378,137 @@ async def test_per_room_maintenance_valve_position_inheritance_and_override(
     ).read_text(encoding="utf-8")
     assert "deriveMaintenanceValveEntity" in js_source
     assert "maintenance_valve_entity" in js_source
+
+
+async def test_auto_learn_maintenance_valve_position_adjustments(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Verify Auto-Learn calibrates per-room maintenance valve down to 0% and up on fast cooling."""
+    from custom_components.zonetherm.const import CONF_MAINTENANCE_VALVE_POSITION
+    from custom_components.zonetherm.diagnostics import async_get_config_entry_diagnostics
+
+    freezer.move_to(datetime(2026, 11, 28, 12, 0, 0, tzinfo=PRAGUE_TZ))
+    zones = [
+        make_zone("hallway", "Hallway", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+        make_zone("kitchen", "Kitchen", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+        make_zone("bedroom", "Bedroom", coefficient=1.0, comfort_target=21.0, eco_target=18.0),
+    ]
+    await _setup_integration(
+        hass,
+        zones,
+        dry_run=False,
+        boiler_on=True,
+        mode=MODE_COMFORT,
+        initial_temp=21.0,
+        outdoor_temp=3.0,
+        global_extra={
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_AUTO_LEARN_ENABLED: True,
+            CONF_MAINTENANCE_VALVE_POSITION: 15,
+            CONF_DELTA_ON: 0.3,
+            CONF_DELTA_OFF: 0.0,
+            CONF_MIN_TOTAL_VALVE_OPEN: 0,
+        },
+    )
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    coord = entry.runtime_data
+
+    # Hallway calls for heat -> after 15s pre-open delay boiler starts; kitchen & bedroom maintain at 15%
+    hass.states.async_set("sensor.hallway_temp", "18.5")
+    hass.states.async_set("sensor.kitchen_temp", "21.0")
+    hass.states.async_set("sensor.bedroom_temp", "21.0")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=15))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(TEST_BOILER_ENTITY).state == "on"
+
+    # 1. Within 15-min settling window -> even rising temp must NOT adjust yet
+    freezer.tick(timedelta(minutes=10))
+    hass.states.async_set("sensor.bedroom_temp", "21.3")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert coord.get_zone_maintenance_position("bedroom") == 15
+
+    # 2. Complete 15m settling (sample_start_temp = 21.1) -> 31m later overheating (+0.2C) lowers 15 -> 14%
+    freezer.tick(timedelta(minutes=6))
+    hass.states.async_set("sensor.bedroom_temp", "21.1")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert coord.get_zone_maintenance_position("bedroom") == 15
+
+    freezer.tick(timedelta(minutes=31))
+    hass.states.async_set("sensor.bedroom_temp", "21.3")
+    hass.states.async_set("sensor.kitchen_temp", "21.0")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
+    assert coord.get_zone_maintenance_position("bedroom") == 14
+    assert coord.get_zone_maintenance_position("kitchen") == 15
+    assert (
+        hass.states.get("sensor.zonetherm_bedroom_virtual_valve").attributes[
+            "learning_samples_maint"
+        ]
+        == 1
+    )
+    bedroom_sub = next(
+        sub
+        for sub in entry.subentries.values()
+        if sub.subentry_type == SUBENTRY_TYPE_ROOM and sub.data.get(CONF_ZONE_ID) == "bedroom"
+    )
+    assert bedroom_sub.data[CONF_MAINTENANCE_VALVE_POSITION] == 14
+
+    # 3. Fast cooling into hungry from near-target while settled raises +1% (10 -> 11%)
+    coord.zone_maintenance_positions["bedroom"] = 10
+    hass.states.async_set("sensor.bedroom_temp", "21.0")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=16))
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=20))
+    hass.states.async_set("sensor.bedroom_temp", "20.6")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert coord.get_zone_maintenance_position("bedroom") == 11
+
+    # 4. Hitting day_overheat_offset after settling drops immediately by 2% (down to 0% allowed)
+    coord.zone_maintenance_positions["bedroom"] = 1
+    hass.states.async_set("sensor.bedroom_temp", "21.1")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
+    freezer.tick(timedelta(minutes=16))
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
+    freezer.tick(timedelta(minutes=5))
+    hass.states.async_set("sensor.bedroom_temp", "21.6")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert coord.get_zone_maintenance_position("bedroom") == 0
+    assert bedroom_sub.data[CONF_MAINTENANCE_VALVE_POSITION] == 0
+
+    # 5. Clear day-overheat state (< 20.7), then cool slowly from 21.4C at 0% (> 60m) -> stays 0%
+    hass.states.async_set("sensor.bedroom_temp", "20.6")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    hass.states.async_set("sensor.bedroom_temp", "21.4")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=16))
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=70))
+    hass.states.async_set("sensor.bedroom_temp", "20.6")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert coord.get_zone_maintenance_position("bedroom") == 0
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag["coordinator_snapshot"]["zones"]["bedroom"]["runtime"]["learning_samples_maint"] >= 3
+
 

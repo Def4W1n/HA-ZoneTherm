@@ -220,6 +220,7 @@ class ZoneRuntimeState:
     active_mode: str = MODE_COMFORT
     learning_samples_loss: int = 0
     learning_samples_heat: int = 0
+    learning_samples_maint: int = 0
     last_learned_at: str | None = None
 
 
@@ -417,9 +418,11 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         self._boiler_off_since: datetime | None = None
         self._loss_sample_start: dict[str, tuple[datetime, float]] = {}
         self._heat_sample_windows: dict[str, tuple[datetime, float, list[int]]] = {}
+        self._maint_sample_windows: dict[str, dict[str, Any]] = {}
         self._learning_prev_temps: dict[str, tuple[datetime, float]] = {}
         self._learning_samples_loss: dict[str, int] = {}
         self._learning_samples_heat: dict[str, int] = {}
+        self._learning_samples_maint: dict[str, int] = {}
         self._last_learned_at: dict[str, datetime] = {}
         self._anti_seize_active: bool = False
         self._last_anti_seize_date: date | None = None
@@ -1644,9 +1647,11 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 self._cancel_holiday_timer("zone", zid)
                 self._learning_samples_loss.pop(zid, None)
                 self._learning_samples_heat.pop(zid, None)
+                self._learning_samples_maint.pop(zid, None)
                 self._last_learned_at.pop(zid, None)
                 self._loss_sample_start.pop(zid, None)
                 self._heat_sample_windows.pop(zid, None)
+                self._maint_sample_windows.pop(zid, None)
                 self._learning_prev_temps.pop(zid, None)
                 self._last_valid_temps.pop(zid, None)
                 self._sensor_outage_since.pop(zid, None)
@@ -3016,6 +3021,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 post_vent_map=post_vent_map,
                 temp_failed_map=temp_failed_map,
                 boost_active_map=boost_active_map,
+                anti_freeze_map=anti_freeze_map,
+                hungry_map=hungry_map,
+                locked_zone_ids=locked_zone_ids,
                 boiler_on=boiler_running_now,
                 outdoor_factor=outdoor_factor,
                 now_utc=now_utc,
@@ -3193,6 +3201,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 ),
                 learning_samples_loss=self._learning_samples_loss.get(zid, 0),
                 learning_samples_heat=self._learning_samples_heat.get(zid, 0),
+                learning_samples_maint=self._learning_samples_maint.get(zid, 0),
                 last_learned_at=(
                     last_learned.isoformat() if last_learned is not None else None
                 ),
@@ -3232,6 +3241,9 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         post_vent_map: dict[str, bool],
         temp_failed_map: dict[str, bool],
         boost_active_map: dict[str, bool],
+        anti_freeze_map: dict[str, bool],
+        hungry_map: dict[str, bool],
+        locked_zone_ids: set[str],
         boiler_on: bool,
         outdoor_factor: float,
         now_utc: datetime,
@@ -3245,6 +3257,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
         if not self.auto_learn_enabled or self.dry_run:
             self._loss_sample_start.clear()
             self._heat_sample_windows.clear()
+            self._maint_sample_windows.clear()
             self._learning_prev_temps.clear()
             return
 
@@ -3272,6 +3285,7 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
 
         if not boiler_on:
             self._heat_sample_windows.clear()
+            self._maint_sample_windows.clear()
             self._learn_night_loss(
                 zones=zones,
                 zone_metrics=zone_metrics,
@@ -3295,6 +3309,166 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
                 temp_drop_vent_map=temp_drop_vent_map,
                 now_utc=now_utc,
             )
+            self._learn_maintenance_positions(
+                zones=zones,
+                zone_metrics=zone_metrics,
+                planned_valves=planned_valves,
+                window_open_map=window_open_map,
+                post_vent_map=post_vent_map,
+                temp_failed_map=temp_failed_map,
+                boost_active_map=boost_active_map,
+                anti_freeze_map=anti_freeze_map,
+                hungry_map=hungry_map,
+                temp_drop_vent_map=temp_drop_vent_map,
+                locked_zone_ids=locked_zone_ids,
+                now_utc=now_utc,
+            )
+
+    def _apply_learned_maintenance_position(
+        self,
+        zid: str,
+        new_pos: int,
+        now_utc: datetime,
+    ) -> None:
+        """Persist a calibrated per-room maintenance valve position (0–40%)."""
+        clamped = max(
+            MIN_MAINTENANCE_VALVE_POSITION,
+            min(MAX_MAINTENANCE_VALVE_POSITION, int(new_pos)),
+        )
+        self.zone_maintenance_positions[zid] = clamped
+        self._learning_samples_maint[zid] = (
+            self._learning_samples_maint.get(zid, 0) + 1
+        )
+        self._last_learned_at[zid] = now_utc
+        self.persist_zone_parameter(zid, CONF_MAINTENANCE_VALVE_POSITION, clamped)
+
+    def _learn_maintenance_positions(
+        self,
+        *,
+        zones: list[dict[str, Any]],
+        zone_metrics: dict[str, tuple[float | None, float, float, float, float, float]],
+        planned_valves: dict[str, int],
+        window_open_map: dict[str, bool],
+        post_vent_map: dict[str, bool],
+        temp_failed_map: dict[str, bool],
+        boost_active_map: dict[str, bool],
+        anti_freeze_map: dict[str, bool],
+        hungry_map: dict[str, bool],
+        temp_drop_vent_map: dict[str, bool],
+        locked_zone_ids: set[str],
+        now_utc: datetime,
+    ) -> None:
+        """Calibrate per-room maintenance valve opening (0–40%) after settling."""
+        settling_seconds = 15 * 60
+        eval_seconds = 30 * 60
+
+        for zone in zones:
+            zid = zone[CONF_ZONE_ID]
+            current_temp, _, _, target_temp, _, _ = zone_metrics[zid]
+            maint_pos = self.get_zone_maintenance_position(zone)
+            valve_pct = planned_valves.get(zid, 0)
+
+            invalid_env = (
+                current_temp is None
+                or zid in locked_zone_ids
+                or temp_failed_map[zid]
+                or window_open_map[zid]
+                or post_vent_map[zid]
+                or temp_drop_vent_map[zid]
+                or boost_active_map[zid]
+                or anti_freeze_map[zid]
+                or zid in self._flow_boosted_zones
+            )
+            if invalid_env:
+                self._maint_sample_windows.pop(zid, None)
+                continue
+
+            win = self._maint_sample_windows.get(zid)
+
+            # Evaluate immediate triggers if we already have a settled measurement window
+            if (
+                win is not None
+                and win["sample_start_at"] is not None
+                and abs(win["target_temp"] - target_temp) < 1e-6
+                and win["maint_pos"] == maint_pos
+            ):
+                if zid in self._day_overheat_closed_zones:
+                    if maint_pos > MIN_MAINTENANCE_VALVE_POSITION:
+                        self._apply_learned_maintenance_position(
+                            zid, maint_pos - 2, now_utc
+                        )
+                    self._maint_sample_windows.pop(zid, None)
+                    continue
+
+                if hungry_map[zid]:
+                    elapsed_s = (now_utc - win["sample_start_at"]).total_seconds()
+                    if (
+                        maint_pos < MAX_MAINTENANCE_VALVE_POSITION
+                        and win["sample_start_temp"] <= target_temp + 0.25
+                        and (maint_pos > 0 or elapsed_s <= 60 * 60)
+                    ):
+                        self._apply_learned_maintenance_position(
+                            zid, maint_pos + 1, now_utc
+                        )
+                    self._maint_sample_windows.pop(zid, None)
+                    continue
+
+            in_clean_maint = (
+                not hungry_map[zid]
+                and zid not in self._day_overheat_closed_zones
+                and valve_pct == maint_pos
+            )
+            if not in_clean_maint:
+                self._maint_sample_windows.pop(zid, None)
+                continue
+
+            if (
+                win is None
+                or abs(win["target_temp"] - target_temp) >= 1e-6
+                or win["maint_pos"] != maint_pos
+            ):
+                self._maint_sample_windows[zid] = {
+                    "entered_at": now_utc,
+                    "sample_start_at": None,
+                    "sample_start_temp": None,
+                    "target_temp": target_temp,
+                    "maint_pos": maint_pos,
+                }
+                continue
+
+            if win["sample_start_at"] is None:
+                if (now_utc - win["entered_at"]).total_seconds() >= settling_seconds:
+                    win["sample_start_at"] = now_utc
+                    win["sample_start_temp"] = current_temp
+                continue
+
+            if (now_utc - win["sample_start_at"]).total_seconds() < eval_seconds:
+                continue
+
+            start_temp = win["sample_start_temp"]
+            delta = current_temp - start_temp
+            if (
+                delta >= 0.15 - 1e-9
+                and current_temp > target_temp + 0.15 - 1e-9
+                and maint_pos > MIN_MAINTENANCE_VALVE_POSITION
+            ):
+                self._apply_learned_maintenance_position(
+                    zid, maint_pos - 1, now_utc
+                )
+                self._maint_sample_windows.pop(zid, None)
+            elif (
+                delta <= -0.15 + 1e-9
+                and current_temp <= target_temp - 0.1 + 1e-9
+                and start_temp <= target_temp + 0.15 + 1e-9
+                and maint_pos < MAX_MAINTENANCE_VALVE_POSITION
+            ):
+                self._apply_learned_maintenance_position(
+                    zid, maint_pos + 1, now_utc
+                )
+                self._maint_sample_windows.pop(zid, None)
+            else:
+                win["sample_start_at"] = now_utc
+                win["sample_start_temp"] = current_temp
 
     def _learn_night_loss(
         self,

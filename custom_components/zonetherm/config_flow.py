@@ -1084,17 +1084,17 @@ def _room_base_schema(
                 mode=NumberSelectorMode.BOX,
             )
         )
-    thermal_fields[
-        vol.Optional(CONF_MAINTENANCE_VALVE_POSITION)
-    ] = NumberSelector(
-        NumberSelectorConfig(
-            min=MIN_MAINTENANCE_VALVE_POSITION,
-            max=MAX_MAINTENANCE_VALVE_POSITION,
-            step=STEP_MAINTENANCE_VALVE_POSITION,
-            unit_of_measurement="%",
-            mode=NumberSelectorMode.BOX,
+        thermal_fields[
+            vol.Optional(CONF_MAINTENANCE_VALVE_POSITION)
+        ] = NumberSelector(
+            NumberSelectorConfig(
+                min=MIN_MAINTENANCE_VALVE_POSITION,
+                max=MAX_MAINTENANCE_VALVE_POSITION,
+                step=STEP_MAINTENANCE_VALVE_POSITION,
+                unit_of_measurement="%",
+                mode=NumberSelectorMode.BOX,
+            )
         )
-    )
     thermal_fields[
         vol.Optional(
             CONF_NIGHT_LOCK_ENABLED,
@@ -1220,6 +1220,10 @@ def _parse_room_base_input(
             cleaned[CONF_NIGHT_LOSS_RATE] = existing.get(
                 CONF_NIGHT_LOSS_RATE, DEFAULT_NIGHT_LOSS_RATE
             )
+            if CONF_MAINTENANCE_VALVE_POSITION in existing:
+                cleaned[CONF_MAINTENANCE_VALVE_POSITION] = existing[
+                    CONF_MAINTENANCE_VALVE_POSITION
+                ]
     return cleaned, {}
 
 

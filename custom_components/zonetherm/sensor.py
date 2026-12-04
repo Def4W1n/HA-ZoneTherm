@@ -228,6 +228,9 @@ class ZoneThermVirtualValveSensor(ZoneThermBaseSensor):
             "learning_samples_heat": (
                 zone_state.learning_samples_heat if zone_state is not None else 0
             ),
+            "learning_samples_maint": (
+                zone_state.learning_samples_maint if zone_state is not None else 0
+            ),
             "last_learned_at": (
                 zone_state.last_learned_at if zone_state is not None else None
             ),

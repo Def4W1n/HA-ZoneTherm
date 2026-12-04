@@ -294,6 +294,9 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
         heat_samples = (
             int(zone_state.learning_samples_heat) if zone_state else 0
         )
+        maint_samples = (
+            int(zone_state.learning_samples_maint) if zone_state else 0
+        )
         last_learned = zone_state.last_learned_at if zone_state else None
         card_cfg = _build_room_card_config(
             zone, global_data, apt_names, ent_reg, apt_schedules
@@ -325,6 +328,7 @@ def build_dashboard_layout(hass: HomeAssistant) -> dict[str, Any]:
             "auto_learn_enabled": auto_learn_enabled,
             "learning_samples_loss": loss_samples,
             "learning_samples_heat": heat_samples,
+            "learning_samples_maint": maint_samples,
             "last_learned_at": last_learned,
             "room_schedule_mode": room_sched_mode,
             "card": card_cfg,

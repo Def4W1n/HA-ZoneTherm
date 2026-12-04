@@ -75,6 +75,7 @@ _HISTORY_ATTR_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "night_lock_active",
         "learning_samples_loss",
         "learning_samples_heat",
+        "learning_samples_maint",
     ),
     "dry_run": (
         "simulated_boiler_on",
@@ -360,6 +361,7 @@ def _build_coordinator_snapshot(coordinator: ZoneThermCoordinator) -> dict[str, 
                     "anti_freeze_active": zstate.anti_freeze_active,
                     "learning_samples_loss": zstate.learning_samples_loss,
                     "learning_samples_heat": zstate.learning_samples_heat,
+                    "learning_samples_maint": zstate.learning_samples_maint,
                     "last_learned_at": zstate.last_learned_at,
                 }
                 if zstate is not None

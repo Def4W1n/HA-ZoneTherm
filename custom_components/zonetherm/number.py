@@ -547,8 +547,11 @@ class ZoneThermMaintenanceValveNumber(ZoneThermBaseNumber):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Expose whether this room inherits the global default."""
+        """Expose edit-lock, auto-learned, and inheritance state."""
+        auto_learn = self.coordinator.auto_learn_enabled
         return {
+            "editable": not auto_learn,
+            "auto_learned": auto_learn,
             "inherited_from_global": (
                 self._zone_id not in self.coordinator.zone_maintenance_positions
             ),
@@ -556,7 +559,11 @@ class ZoneThermMaintenanceValveNumber(ZoneThermBaseNumber):
         }
 
     async def async_set_native_value(self, value: float) -> None:
-        """Set and persist room-specific maintenance valve opening (%)."""
+        """Update maintenance valve opening when auto-learn is disabled; reject when locked."""
+        if self.coordinator.auto_learn_enabled:
+            raise HomeAssistantError(
+                "Cannot manually edit thermal parameters while Auto-Learn is enabled"
+            )
         new_val = max(
             MIN_MAINTENANCE_VALVE_POSITION,
             min(MAX_MAINTENANCE_VALVE_POSITION, int(round(float(value)))),
