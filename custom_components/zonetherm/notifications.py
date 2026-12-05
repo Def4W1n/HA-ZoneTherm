@@ -333,6 +333,8 @@ def _build_platform_data(
 
     if category == NOTIF_CAT_LIVE_HEATING:
         data["live_update"] = True
+        data["notification_icon"] = "mdi:fire"
+        data["notification_icon_color"] = "#D4842A"
         if started_ts is not None:
             data["chronometer"] = True
             data["when"] = started_ts
@@ -340,7 +342,6 @@ def _build_platform_data(
         if platform != "ios":
             data["persistent"] = True
             data["sticky"] = True
-            data["notification_icon"] = "mdi:fire"
             data["color"] = "#D4842A"
             data["channel"] = "ZoneTherm Live"
             data["importance"] = "low"
@@ -374,6 +375,31 @@ def _build_platform_data(
     return data
 
 
+def _format_temp_num(value: float, *, cs: bool, trim_zero: bool = False) -> str:
+    """Format temperature value concisely for Czech/English mobile notifications."""
+    rounded = round(float(value), 1)
+    if trim_zero and abs(rounded - round(rounded)) < 0.05:
+        return str(int(round(rounded)))
+    txt = f"{rounded:.1f}"
+    return txt.replace(".", ",") if cs else txt
+
+
+def _zone_display_label(
+    zone: dict[str, Any],
+    *,
+    apt_names: dict[str, str],
+    duplicate_names: set[str],
+    scope_key: str,
+) -> str:
+    """Return zone name, disambiguating duplicate room names with apartment prefix in house scope."""
+    zid = zone[CONF_ZONE_ID]
+    zname = str(zone.get(CONF_ZONE_NAME, zid))
+    aid = zone.get(CONF_APARTMENT_ID)
+    if scope_key == "house" and zname in duplicate_names and aid and aid in apt_names:
+        return f"{apt_names[aid]} · {zname}"
+    return zname
+
+
 class ZoneThermNotificationManager:
     """Tracks heating, warnings, and anti-freeze state and sends mobile notifications."""
 
@@ -382,8 +408,11 @@ class ZoneThermNotificationManager:
         self.hass = hass
         self._live_started: dict[str, int] = {}
         self._live_sent_services: dict[str, set[str]] = {}
+        self._live_signatures: dict[str, tuple[Any, ...]] = {}
+        self._live_last_sent_ts: dict[str, int] = {}
         self._warning_signatures: dict[str, set[tuple[str, str]]] = {}
         self._warning_sent_services: dict[str, set[str]] = {}
+        self._critical_signatures: dict[str, set[tuple[str, str, bool]]] = {}
         self._critical_sent_services: dict[str, set[str]] = {}
         self._low_battery_zones: set[str] = set()
         self._critical_battery_zones: set[str] = set()
@@ -523,6 +552,7 @@ class ZoneThermNotificationManager:
         self,
         zone: dict[str, Any],
         *,
+        display_name: str,
         sensor_disconnected: bool,
         trv_unavailable: bool,
         window_sensor_unavailable: bool,
@@ -530,7 +560,7 @@ class ZoneThermNotificationManager:
         """Return (issue_code, localized_description) tuples for one room."""
         cs = _is_czech(self.hass)
         zid = zone[CONF_ZONE_ID]
-        zname = zone.get(CONF_ZONE_NAME, zid)
+        zname = display_name
         issues: list[tuple[str, str]] = []
 
         if sensor_disconnected:
@@ -605,6 +635,8 @@ class ZoneThermNotificationManager:
         anti_freeze_map: dict[str, bool],
         trv_unavailable_map: dict[str, bool],
         window_unavail_map: dict[str, bool],
+        current_temps: dict[str, float | None] | None = None,
+        target_temps: dict[str, float | None] | None = None,
         boiler_unavailable: bool = False,
         now_utc: datetime,
     ) -> None:
@@ -614,6 +646,8 @@ class ZoneThermNotificationManager:
         scope_mode = norm["scope"]
         dashboard_url = norm["dashboard_url"]
         now_ts = int(now_utc.timestamp())
+        cur_temp_map = current_temps or {}
+        tgt_temp_map = target_temps or {}
 
         # Determine active scope buckets: [("house", "Dům", zones)] or [("apt_1", "Apt 1", apt_zones), ...]
         apt_names = {
@@ -621,6 +655,12 @@ class ZoneThermNotificationManager:
             for a in apartments
             if a.get(CONF_APARTMENT_ID)
         }
+        name_counts: dict[str, int] = {}
+        for z in zones:
+            nm = str(z.get(CONF_ZONE_NAME, z[CONF_ZONE_ID]))
+            name_counts[nm] = name_counts.get(nm, 0) + 1
+        duplicate_names = {nm for nm, cnt in name_counts.items() if cnt > 1}
+
         if scope_mode == NOTIF_SCOPE_APARTMENT:
             buckets: list[tuple[str, str, list[dict[str, Any]]]] = [
                 (
@@ -690,37 +730,144 @@ class ZoneThermNotificationManager:
                     live_tag, self._live_sent_services, target_svc_names
                 )
                 already_sent = self._live_sent_services.setdefault(live_tag, set())
-                sim_suffix = (" (Simulace)" if cs else " (Simulation)") if dry_run else ""
-                title = (
-                    f"{'Topení běží' if cs else 'Heating active'}{sim_suffix}"
-                    if scope_key == "house"
-                    else f"{scope_label}: {'topí se' if cs else 'heating active'}{sim_suffix}"
-                )
-                message = (
-                    "Klepnutím otevřete dashboard topení."
-                    if cs
-                    else "Tap to open the heating dashboard."
-                )
-                for tgt in targets:
-                    if tgt["service"] in already_sent:
+
+                heating_rooms: list[tuple[str, str, int, float | None, float | None]] = []
+                maint_rooms: list[tuple[str, str, int, float | None, float | None]] = []
+                for z in scope_zones:
+                    zid = z[CONF_ZONE_ID]
+                    if (
+                        temp_failed_map.get(zid, False)
+                        or window_open_map.get(zid, False)
+                        or post_vent_map.get(zid, False)
+                    ):
                         continue
-                    already_sent.add(tgt["service"])
-                    await self._async_send(
-                        tgt["service"],
-                        {
-                            "title": title,
-                            "message": message,
-                            "data": _build_platform_data(
-                                platform=tgt["platform"],
-                                tag=live_tag,
-                                category=NOTIF_CAT_LIVE_HEATING,
-                                dashboard_url=dashboard_url,
-                                started_ts=started_ts,
-                            ),
-                        },
+                    valve = int(planned_valves.get(zid, 0))
+                    is_heating = bool(
+                        hungry_map.get(zid, False) or anti_freeze_map.get(zid, False)
                     )
+                    label = _zone_display_label(
+                        z,
+                        apt_names=apt_names,
+                        duplicate_names=duplicate_names,
+                        scope_key=scope_key,
+                    )
+                    item = (
+                        zid,
+                        label,
+                        valve,
+                        cur_temp_map.get(zid),
+                        tgt_temp_map.get(zid),
+                    )
+                    if is_heating:
+                        heating_rooms.append(item)
+                    elif valve > 0:
+                        maint_rooms.append(item)
+
+                heating_rooms.sort(
+                    key=lambda r: (
+                        -r[2],
+                        -((r[4] - r[3]) if (r[3] is not None and r[4] is not None) else 0.0),
+                    )
+                )
+                active_list = heating_rooms or maint_rooms
+                sim_suffix = (" (Simulace)" if cs else " (Simulation)") if dry_run else ""
+                room_cnt = len(heating_rooms)
+                if room_cnt == 1:
+                    title_base = (
+                        f"Topí: {heating_rooms[0][1]}"
+                        if cs
+                        else f"Heating: {heating_rooms[0][1]}"
+                    )
+                elif room_cnt >= 2:
+                    if cs:
+                        noun = "místnosti" if 2 <= room_cnt <= 4 else "místností"
+                        title_base = f"Topí {room_cnt} {noun}"
+                    else:
+                        title_base = f"Heating {room_cnt} rooms"
+                else:
+                    title_base = "Topení běží" if cs else "Heating active"
+                title = (
+                    f"{title_base}{sim_suffix}"
+                    if scope_key == "house"
+                    else f"{scope_label} · {title_base}{sim_suffix}"
+                )
+
+                def _fmt_room_line(item: tuple[str, str, int, float | None, float | None]) -> str:
+                    _, lbl, v_pct, cur_t, tgt_t = item
+                    if cur_t is not None and tgt_t is not None:
+                        cur_s = _format_temp_num(cur_t, cs=cs)
+                        tgt_s = _format_temp_num(tgt_t, cs=cs, trim_zero=True)
+                        return f"{lbl}  {cur_s} → {tgt_s} °C ({v_pct} %)"
+                    return f"{lbl} ({v_pct} %)"
+
+                if active_list:
+                    lines = [_fmt_room_line(r) for r in active_list[:3]]
+                    if len(active_list) > 3:
+                        extra = len(active_list) - 3
+                        more_names = ", ".join(r[1] for r in active_list[3:5])
+                        if len(active_list) > 5:
+                            more_names += "…"
+                        lines.append(
+                            f"+{extra} další ({more_names})"
+                            if cs
+                            else f"+{extra} more ({more_names})"
+                        )
+                    message = "\n".join(lines)
+                else:
+                    message = "Dohřívání systému" if cs else "System heating hold"
+
+                active_ids_sig = tuple(r[0] for r in heating_rooms)
+                metric_sig = tuple(
+                    (
+                        r[0],
+                        round(r[3] * 2) / 2 if r[3] is not None else None,
+                        round(r[4], 1) if r[4] is not None else None,
+                        round(r[2] / 10) * 10,
+                    )
+                    for r in active_list[:3]
+                )
+                prev_sig = self._live_signatures.get(live_tag)
+                prev_rooms = prev_sig[0] if prev_sig else None
+                rooms_changed = prev_rooms != active_ids_sig
+                metrics_changed = prev_sig != (active_ids_sig, metric_sig, bool(dry_run))
+                last_sent_ts = self._live_last_sent_ts.get(live_tag, 0)
+                can_refresh_metrics = metrics_changed and (now_ts - last_sent_ts) >= 120
+                missing_targets = [
+                    t for t in targets if t["service"] not in already_sent
+                ]
+
+                if rooms_changed or can_refresh_metrics:
+                    recipients = targets
+                else:
+                    recipients = missing_targets
+
+                if recipients:
+                    self._live_signatures[live_tag] = (
+                        active_ids_sig,
+                        metric_sig,
+                        bool(dry_run),
+                    )
+                    self._live_last_sent_ts[live_tag] = now_ts
+                    for tgt in recipients:
+                        already_sent.add(tgt["service"])
+                        await self._async_send(
+                            tgt["service"],
+                            {
+                                "title": title,
+                                "message": message,
+                                "data": _build_platform_data(
+                                    platform=tgt["platform"],
+                                    tag=live_tag,
+                                    category=NOTIF_CAT_LIVE_HEATING,
+                                    dashboard_url=dashboard_url,
+                                    started_ts=started_ts,
+                                ),
+                            },
+                        )
             else:
                 self._live_started.pop(live_tag, None)
+                self._live_signatures.pop(live_tag, None)
+                self._live_last_sent_ts.pop(live_tag, None)
 
             # 2. Bundled warnings (battery <= 20%, offline boiler/thermometer, unavailable TRV/window sensor)
             issue_sigs: set[tuple[str, str]] = set()
@@ -734,8 +881,15 @@ class ZoneThermNotificationManager:
                 )
             for z in scope_zones:
                 zid = z[CONF_ZONE_ID]
+                display_name = _zone_display_label(
+                    z,
+                    apt_names=apt_names,
+                    duplicate_names=duplicate_names,
+                    scope_key=scope_key,
+                )
                 for code, line in self._collect_zone_warning_issues(
                     z,
+                    display_name=display_name,
                     sensor_disconnected=temp_failed_map.get(zid, False),
                     trv_unavailable=trv_unavailable_map.get(zid, False),
                     window_sensor_unavailable=window_unavail_map.get(zid, False),
@@ -760,15 +914,20 @@ class ZoneThermNotificationManager:
                     t for t in targets if t["service"] not in already_sent
                 ]
                 if new_issues or missing_targets:
+                    cnt = len(issue_lines)
                     title = (
-                        f"ZoneTherm: {'Varování' if cs else 'Warning'}"
+                        f"ZoneTherm · {'Varování' if cs else 'Warning'} ({cnt})"
                         if scope_key == "house"
-                        else f"ZoneTherm ({scope_label}): {'Varování' if cs else 'Warning'}"
+                        else f"ZoneTherm ({scope_label}) · {'Varování' if cs else 'Warning'} ({cnt})"
                     )
-                    message = " • ".join(issue_lines[:4])
-                    if len(issue_lines) > 4:
-                        extra = len(issue_lines) - 4
-                        message += f" (+{extra})"
+                    message = "\n".join(issue_lines[:5])
+                    if len(issue_lines) > 5:
+                        extra = len(issue_lines) - 5
+                        message += (
+                            f"\n(+{extra} další)"
+                            if cs
+                            else f"\n(+{extra} more)"
+                        )
                     recipients = targets if new_issues else missing_targets
                     for tgt in recipients:
                         already_sent.add(tgt["service"])
@@ -788,14 +947,33 @@ class ZoneThermNotificationManager:
             else:
                 self._warning_signatures.pop(warn_tag, None)
 
-            # 3. Critical Anti-Freeze notification
-            frozen_rooms = [
-                z.get(CONF_ZONE_NAME, z[CONF_ZONE_ID])
-                for z in scope_zones
-                if anti_freeze_map.get(z[CONF_ZONE_ID], False)
-            ]
-            if frozen_rooms:
+            # 3. Critical Anti-Freeze notification (with temperature and open-window warning)
+            frozen_entries: list[tuple[str, str, str, bool]] = []
+            for z in scope_zones:
+                zid = z[CONF_ZONE_ID]
+                if not anti_freeze_map.get(zid, False):
+                    continue
+                display_name = _zone_display_label(
+                    z,
+                    apt_names=apt_names,
+                    duplicate_names=duplicate_names,
+                    scope_key=scope_key,
+                )
+                cur_t = cur_temp_map.get(zid)
+                t_str = _format_temp_num(cur_t, cs=cs) if cur_t is not None else ""
+                is_win_open = bool(
+                    window_open_map.get(zid, False) or post_vent_map.get(zid, False)
+                )
+                frozen_entries.append((zid, display_name, t_str, is_win_open))
+
+            if frozen_entries:
                 active_crit_tags.add(crit_tag)
+                crit_sigs = {(zid, t_str, w_open) for zid, _, t_str, w_open in frozen_entries}
+                prev_crit = self._critical_signatures.get(crit_tag, set())
+                new_crit = {(zid, w_open) for zid, _, _, w_open in frozen_entries} - {
+                    (zid, w_open) for zid, _, w_open in prev_crit
+                }
+                self._critical_signatures[crit_tag] = crit_sigs
                 targets = self._active_services_for_scope(
                     norm, scope_key, NOTIF_CAT_CRITICAL
                 )
@@ -804,34 +982,44 @@ class ZoneThermNotificationManager:
                     crit_tag, self._critical_sent_services, target_svc_names
                 )
                 already_sent = self._critical_sent_services.setdefault(crit_tag, set())
-                title = (
-                    f"{'KRITICKÉ: Ochrana proti mrazu' if cs else 'CRITICAL: Anti-Freeze Active'}"
-                    if scope_key == "house"
-                    else f"{'KRITICKÉ' if cs else 'CRITICAL'} ({scope_label}): {'Ochrana proti mrazu' if cs else 'Anti-Freeze Active'}"
-                )
-                rooms_txt = ", ".join(frozen_rooms)
-                message = (
-                    f"Teplota klesla pod bezpečnou mez v: {rooms_txt}"
-                    if cs
-                    else f"Temperature dropped below safety threshold in: {rooms_txt}"
-                )
-                for tgt in targets:
-                    if tgt["service"] in already_sent:
-                        continue
-                    already_sent.add(tgt["service"])
-                    await self._async_send(
-                        tgt["service"],
-                        {
-                            "title": title,
-                            "message": message,
-                            "data": _build_platform_data(
-                                platform=tgt["platform"],
-                                tag=crit_tag,
-                                category=NOTIF_CAT_CRITICAL,
-                                dashboard_url=dashboard_url,
-                            ),
-                        },
+                missing_targets = [
+                    t for t in targets if t["service"] not in already_sent
+                ]
+                if new_crit or missing_targets:
+                    title = (
+                        f"{'KRITICKÉ · Ochrana proti mrazu' if cs else 'CRITICAL · Anti-Freeze'}"
+                        if scope_key == "house"
+                        else f"{'KRITICKÉ' if cs else 'CRITICAL'} ({scope_label}) · {'Ochrana proti mrazu' if cs else 'Anti-Freeze'}"
                     )
+                    crit_lines: list[str] = []
+                    for _, display_name, t_str, is_win_open in frozen_entries:
+                        line = (
+                            f"{display_name}: {t_str} °C"
+                            if t_str
+                            else display_name
+                        )
+                        if is_win_open:
+                            line += " (otevřené okno!)" if cs else " (window open!)"
+                        crit_lines.append(line)
+                    message = "\n".join(crit_lines)
+                    recipients = targets if new_crit else missing_targets
+                    for tgt in recipients:
+                        already_sent.add(tgt["service"])
+                        await self._async_send(
+                            tgt["service"],
+                            {
+                                "title": title,
+                                "message": message,
+                                "data": _build_platform_data(
+                                    platform=tgt["platform"],
+                                    tag=crit_tag,
+                                    category=NOTIF_CAT_CRITICAL,
+                                    dashboard_url=dashboard_url,
+                                ),
+                            },
+                        )
+            else:
+                self._critical_signatures.pop(crit_tag, None)
 
         # Clean up any previously sent tags whose condition ended or scope changed
         for stale_live in list(self._live_sent_services):
@@ -859,31 +1047,31 @@ class ZoneThermNotificationManager:
         tag = f"zonetherm_test_{category}"
 
         if category == NOTIF_CAT_LIVE_HEATING:
-            title = "ZoneTherm (Test): Topení běží" if cs else "ZoneTherm (Test): Heating active"
+            title = "ZoneTherm (Test) · Topí 2 místnosti" if cs else "ZoneTherm (Test) · Heating 2 rooms"
             message = (
-                "Ukázka živé notifikace s časovačem • klepnutím otevřete dashboard."
+                "Ložnice  20,0 → 21 °C (95 %)\nObývák  20,8 → 21 °C (40 %)"
                 if cs
-                else "Sample live heating timer • tap to open dashboard."
+                else "Bedroom  20.0 → 21 °C (95 %)\nLiving room  20.8 → 21 °C (40 %)"
             )
             started_ts: int | None = now_ts
         elif category == NOTIF_CAT_CRITICAL:
             title = (
-                "ZoneTherm (Test): KRITICKÁ ochrana proti mrazu"
+                "ZoneTherm (Test) · KRITICKÁ ochrana proti mrazu"
                 if cs
-                else "ZoneTherm (Test): CRITICAL Anti-Freeze"
+                else "ZoneTherm (Test) · CRITICAL Anti-Freeze"
             )
             message = (
-                "Ukázka kritické výstrahy (obejde tichý režim)."
+                "Ložnice: 5,8 °C (otevřené okno!)\nKuchyně: 6,4 °C"
                 if cs
-                else "Sample critical alert (bypasses silent/DND)."
+                else "Bedroom: 5.8 °C (window open!)\nKitchen: 6.4 °C"
             )
             started_ts = None
         else:
-            title = "ZoneTherm (Test): Varování" if cs else "ZoneTherm (Test): Warning"
+            title = "ZoneTherm (Test) · Varování (2)" if cs else "ZoneTherm (Test) · Warning (2)"
             message = (
-                "Ukázka varování (nízká baterie hlavice / odpojené čidlo)."
+                "Kuchyně: Nízká baterie hlavice (18 %)\nLožnice: Odpojený teploměr (> 15 min)"
                 if cs
-                else "Sample warning (low TRV battery / disconnected sensor)."
+                else "Kitchen: Low TRV battery (18 %)\nBedroom: Temperature sensor disconnected (> 15 min)"
             )
             started_ts = None
 

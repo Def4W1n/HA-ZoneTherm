@@ -5186,6 +5186,11 @@ async def test_notifications_person_discovery_house_live_and_clear(
     assert data["data"]["chronometer"] is True
     assert data["data"]["live_update"] is True
     assert data["data"]["url"] == "/lovelace/topeni"
+    assert data["data"]["notification_icon"] == "mdi:fire"
+    assert data["data"]["notification_icon_color"] == "#D4842A"
+    assert "Kitchen" in data["message"]
+    assert "19.0 → 22 °C" in data["message"]
+    assert "Tap to open" not in data["message"]
 
     # Subsequent temp change while boiler still runs must NOT re-spam
     hass.states.async_set("sensor.kitchen_temp", "19.5")
@@ -6661,6 +6666,118 @@ async def test_boiler_cooldown_overrun_maintaining_status_and_window_off_boiler(
     await hass.async_block_till_done()
     assert service_recorder.number_set_calls == []
     assert hass.states.get("number.kitchen_valve_position").state == prev_kitchen
+
+
+async def test_redesigned_notifications_formatting_and_open_window_antifreeze(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_recorder: ServiceRecorder,
+) -> None:
+    """Verify multi-room live heating updates, newline warnings, and open-window Anti-Freeze alerts."""
+    from custom_components.zonetherm.const import (
+        CONF_ANTI_FREEZE_ENABLED,
+        CONF_ANTI_FREEZE_TEMP,
+        CONF_BATTERY_ENTITY,
+        VENTILATION_MODE_WINDOW_SENSOR,
+    )
+
+    freezer.move_to(datetime(2026, 12, 5, 8, 0, 0, tzinfo=PRAGUE_TZ))
+    hass.config.language = "cs"
+    notify_calls: list[tuple[str, dict]] = []
+
+    async def _record_notify(call: ServiceCall) -> None:
+        notify_calls.append((call.service, dict(call.data)))
+
+    hass.services.async_register("notify", "mobile_app_david_iphone", _record_notify)
+    hass.states.async_set("binary_sensor.bedroom_window", "off")
+    hass.states.async_set("sensor.bedroom_battery", "15")
+
+    z_bed = {
+        **make_zone("bedroom", "Ložnice", comfort_target=21.0, eco_target=18.0),
+        CONF_VENTILATION_MODE: VENTILATION_MODE_WINDOW_SENSOR,
+        CONF_WINDOW_SENSORS: ["binary_sensor.bedroom_window"],
+        CONF_BATTERY_ENTITY: "sensor.bedroom_battery",
+    }
+    z_kit = make_zone("kitchen", "Kuchyně", comfort_target=21.0, eco_target=18.0)
+
+    entry = await _setup_integration(
+        hass,
+        [z_bed, z_kit],
+        dry_run=True,
+        boiler_on=False,
+        initial_temp=21.0,
+        global_extra={
+            CONF_ROOMS_THRESHOLD: 1,
+            CONF_ANTI_FREEZE_ENABLED: True,
+            CONF_ANTI_FREEZE_TEMP: 7.0,
+        },
+    )
+    coord = entry.runtime_data
+
+    await coord.async_set_notification_settings(
+        {
+            "enabled": True,
+            "scope": "house",
+            "dashboard_url": "/lovelace/0",
+            "house_rules": [
+                {
+                    "target_id": "service:mobile_app_david_iphone",
+                    "live_heating": True,
+                    "warnings": True,
+                    "critical": True,
+                }
+            ],
+            "apartment_rules": {},
+        }
+    )
+
+    # Low battery + unavailable boiler -> newline-separated warning list with count in title
+    notify_calls.clear()
+    hass.states.async_set(TEST_BOILER_ENTITY, "unavailable")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    warn_calls = [d for _, d in notify_calls if d["data"]["tag"] == "zonetherm_warn_house"]
+    assert len(warn_calls) == 1
+    assert warn_calls[0]["title"] == "ZoneTherm · Varování (2)"
+    assert "\n" in warn_calls[0]["message"]
+    assert "Kotel nedostupný" in warn_calls[0]["message"]
+    assert "Ložnice: Nízká baterie hlavice (15 %)" in warn_calls[0]["message"]
+
+    # Two rooms heating -> clean title without total %, per-room lines, iOS notification_icon
+    notify_calls.clear()
+    hass.states.async_set(TEST_BOILER_ENTITY, "off")
+    hass.states.async_set("sensor.bedroom_temp", "19.5")
+    hass.states.async_set("sensor.kitchen_temp", "20.2")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    live_calls = [d for _, d in notify_calls if d["data"]["tag"] == "zonetherm_live_house"]
+    assert len(live_calls) == 1
+    live_msg = live_calls[0]
+    assert live_msg["title"] == "Topí 2 místnosti (Simulace)"
+    assert "%" in live_msg["message"]
+    assert "Ložnice" in live_msg["message"] and "Kuchyně" in live_msg["message"]
+    assert "\n" in live_msg["message"]
+    assert "Klepnutím" not in live_msg["message"]
+    assert live_msg["data"]["notification_icon"] == "mdi:fire"
+    assert live_msg["data"]["notification_icon_color"] == "#D4842A"
+
+    # Anti-Freeze with open window -> temperature + open-window alert in critical message
+    notify_calls.clear()
+    hass.states.async_set("binary_sensor.bedroom_window", "on")
+    hass.states.async_set("sensor.bedroom_temp", "5.8")
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+
+    crit_calls = [
+        d for _, d in notify_calls if d["data"]["tag"] == "zonetherm_critical_house"
+    ]
+    assert len(crit_calls) == 1
+    assert crit_calls[0]["title"] == "KRITICKÉ · Ochrana proti mrazu"
+    assert "Ložnice: 5,8 °C (otevřené okno!)" in crit_calls[0]["message"]
 
 
 

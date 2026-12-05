@@ -12,7 +12,7 @@
   - [ ] Živé topení (`chronometer` + otevření dashboardu po tapnutí + okamžité smazání pro byt po zavření hlavic)
   - [ ] Sdružené varování (nízká baterie `<= 20 %`, nedostupná TRV / teploměr / okenní senzor / kotel)
   - [ ] Kritická výstraha při simulaci/aktivaci `Anti-Freeze` (obejití tichého režimu)
-  - [ ] Doplnit do `Anti-Freeze` notifikace upozornění na otevřené okno (když ochrana proti mrazu naběhne při otevřeném okně, upozornit v kritické notifikaci konkrétně na otevřené okno v dané místnosti)
+  - [x] Doplnit do `Anti-Freeze` notifikace upozornění na otevřené okno (když ochrana proti mrazu naběhne při otevřeném okně, upozornit v kritické notifikaci konkrétně na otevřené okno v dané místnosti)
 - [ ] **Potlačit falešná upozornění na nedostupnost po restartu HA:**
   - [ ] Vyřešit upozornění na nedostupnost (`TRV` / teploměr / okenní senzor / kotel), která chodí po restartu Home Assistanta před naběhnutím entit a integrací (např. startovní grace perioda)
 - [ ] **Ověření chodu v simulaci (`Dry Run`)** na produkčních datech z reálných senzorů

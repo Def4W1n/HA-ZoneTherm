@@ -675,6 +675,12 @@ class ZoneThermCoordinator(DataUpdateCoordinator[HeatingData]):
             window_unavail_map={
                 zid: st.window_sensor_unavailable for zid, st in zone_states.items()
             },
+            current_temps={
+                zid: st.current_temp for zid, st in zone_states.items()
+            },
+            target_temps={
+                zid: st.target_temp for zid, st in zone_states.items()
+            },
             boiler_unavailable=boiler_unavailable,
             now_utc=now_utc,
         )
